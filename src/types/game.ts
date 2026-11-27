@@ -1,0 +1,136 @@
+export type CardValue = 7 | 6 | 5 | 4 | 3 | 2 | 1 | -1;
+
+export interface Card {
+  id: string;
+  value: CardValue;
+}
+
+export type GamePhase =
+  | "LOBBY"
+  | "REVEAL_SELECT"
+  | "BETTING_1"
+  | "HIT_STAY"
+  | "BETTING_2"
+  | "ROUND_RESULT"
+  | "GAME_OVER";
+
+export interface GameConfig {
+  startingChips: number;
+  maxPlayers: number;
+  minPlayers: number;
+  anteIncreaseInterval: number;
+  limitMin: number;
+  limitMax: number;
+}
+
+export interface PlayerState {
+  id: string;
+  name: string;
+  joinedAt: number;
+  connected: boolean;
+  chips: number;
+  eliminated: boolean;
+  folded: boolean;
+  stayed: boolean;
+  /** 이번 라운드에서 팟에 투입한 총 칩 수 */
+  roundBet: number;
+  /** 현재 베팅 단계(1차 또는 2차)에서 투입한 칩 수 */
+  phaseBet: number;
+  /** 현재 베팅 단계에서 액션 완료 여부 */
+  actedInPhase: boolean;
+  /** 라운드 시작 시 지급받은 초기 카드 3장 */
+  initialHand: Card[];
+  /** 공개 카드로 선택한 initialHand 인덱스 (0~2), 미선택 시 null */
+  selectedRevealIndex: number | null;
+  /** 전원 선택 완료 후 공개된 카드 ID */
+  revealedCardId: string | null;
+  /** Hit으로 받은 추가 공개 카드 */
+  extraCards: Card[];
+}
+
+export type RoundWinReason =
+  | "FOLD_WIN"
+  | "SHOWDOWN_WIN"
+  | "TIE_DRAW"
+  | "ALL_BUST_DRAW";
+
+export interface PlayerRoundResult {
+  playerId: string;
+  name: string;
+  cards: Card[];
+  sum: number;
+  cardCount: number;
+  isBust: boolean;
+  folded: boolean;
+  payout: number;
+  isWinner: boolean;
+}
+
+export interface RoundSummary {
+  round: number;
+  limitNumber: number;
+  pot: number;
+  winReason: RoundWinReason;
+  winnerIds: string[];
+  results: PlayerRoundResult[];
+}
+
+export type ReactionKey = "joy" | "sad" | "angry" | "bleh" | "like";
+
+export interface PlayerReaction {
+  id: string;
+  key: ReactionKey;
+  emoji: string;
+  label: string;
+  timestamp: number;
+}
+
+export interface GameLogEntry {
+  id: string;
+  round: number;
+  message: string;
+  timestamp: number;
+}
+
+export interface RoomState {
+  code: string;
+  hostId: string;
+  createdAt: number;
+  updatedAt: number;
+  config: GameConfig;
+  phase: GamePhase;
+  round: number;
+  ante: number;
+  limitNumber: number | null;
+  pot: number;
+  currentBet: number;
+  /** 게임 시작 시 무작위로 결정된 플레이어 순서 (playerId 목록) */
+  seatOrder: string[];
+  /** 현재 라운드 선 플레이어의 seatOrder 인덱스 */
+  firstPlayerSeatIndex: number;
+  /** 현재 턴인 플레이어 ID (동시 선택/로비/결과 단계에서는 null) */
+  turnPlayerId: string | null;
+  /** 남은 덱 */
+  deck: Card[];
+  /** 플레이어 맵 (playerId -> PlayerState) */
+  players: Record<string, PlayerState>;
+  /** 플레이어별 최근 이모지 리액션 */
+  reactions: Record<string, PlayerReaction>;
+  /** 직전 라운드 정산 요약 */
+  roundSummary: RoundSummary | null;
+  /** 최종 우승자 ID */
+  championId: string | null;
+  /** 최근 게임 로그 */
+  logs: GameLogEntry[];
+}
+
+export type GameAction =
+  | { type: "START_GAME" }
+  | { type: "SELECT_REVEAL_CARD"; cardIndex: number }
+  | { type: "BET_CALL" }
+  | { type: "BET_RAISE"; raiseTo: number }
+  | { type: "BET_FOLD" }
+  | { type: "HIT" }
+  | { type: "STAY" }
+  | { type: "NEXT_ROUND" }
+  | { type: "RESET_TO_LOBBY" };

@@ -1,0 +1,27 @@
+{
+  "name": "Devil's Hits Stay — 데블스플랜3 히트 스테이 카드 게임",
+  "short_name": "Hits Stay",
+  "description": "데블스플랜3 히트 스테이(Hit, Stay) 비공식 팬메이드 실시간 멀티플레이어 카드 게임",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#070507",
+  "theme_color": "#dc2626",
+  "lang": "ko",
+  "icons": [
+    {
+      "src": "/icon-48.png",
+      "sizes": "48x48",
+      "type": "image/png"
+    },
+    {
+      "src": "/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png"
+    },
+    {
+      "src": "/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    }
+  ]
+}

@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://devils-hits-stay.web.app/sitemap.xml
