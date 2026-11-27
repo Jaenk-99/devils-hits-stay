@@ -72,6 +72,8 @@ export interface RoundSummary {
   pot: number;
   winReason: RoundWinReason;
   winnerIds: string[];
+  /** 전원 포기 승리 시 승자가 자발적으로 비공개 패를 공개했는지 여부 */
+  foldWinnerRevealed: boolean;
   results: PlayerRoundResult[];
 }
 
@@ -132,5 +134,6 @@ export type GameAction =
   | { type: "BET_FOLD" }
   | { type: "HIT" }
   | { type: "STAY" }
-  | { type: "NEXT_ROUND" }
+  | { type: "REVEAL_FOLD_WIN_HAND"; expectedRound?: number }
+  | { type: "NEXT_ROUND"; expectedRound?: number }
   | { type: "RESET_TO_LOBBY" };

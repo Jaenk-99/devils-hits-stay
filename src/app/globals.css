@@ -108,12 +108,25 @@ body {
 }
 
 .chevron-step {
-  clip-path: polygon(
-    0% 0%,
-    calc(100% - 9px) 0%,
-    100% 50%,
-    calc(100% - 9px) 100%,
-    0% 100%,
-    9px 50%
-  );
+  clip-path: polygon(0% 0%,
+      calc(100% - 9px) 0%,
+      100% 50%,
+      calc(100% - 9px) 100%,
+      0% 100%,
+      9px 50%);
+}
+
+@keyframes countdownShrink {
+  from {
+    transform: scaleX(1);
+  }
+
+  to {
+    transform: scaleX(0);
+  }
+}
+
+.animate-countdown-3s {
+  transform-origin: right center;
+  animation: countdownShrink 3s linear forwards;
 }

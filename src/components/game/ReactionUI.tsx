@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { REACTION_LABELS, useLocale } from "@/lib/i18n";
 import { REACTION_OPTIONS } from "@/lib/reactions";
 import type { PlayerReaction, ReactionKey } from "@/types/game";
 
@@ -13,6 +14,7 @@ export function ReactionBubble({
   reaction?: PlayerReaction;
   position?: "top" | "inline";
 }) {
+  const { locale } = useLocale();
   const [activeId, setActiveId] = useState<string | null>(null);
 
   useEffect(() => {
@@ -37,11 +39,13 @@ export function ReactionBubble({
     return null;
   }
 
+  const label = REACTION_LABELS[locale][reaction.key] ?? reaction.label;
+
   if (position === "inline") {
     return (
       <span
         key={reaction.id}
-        aria-label={reaction.label}
+        aria-label={label}
         className="inline-flex items-center justify-center rounded-full border border-red-400/50 bg-red-950/90 px-2 py-0.5 shadow-lg"
       >
         <span className="text-base leading-none">{reaction.emoji}</span>
@@ -52,7 +56,7 @@ export function ReactionBubble({
   return (
     <div
       key={reaction.id}
-      aria-label={reaction.label}
+      aria-label={label}
       className="animate-reaction-pop pointer-events-none absolute -top-11 left-1/2 z-30 flex h-9 w-9 items-center justify-center rounded-full border border-red-400/60 bg-zinc-950/95 shadow-[0_8px_22px_rgba(220,38,38,0.45)]"
     >
       <span className="text-xl leading-none">{reaction.emoji}</span>
@@ -68,6 +72,7 @@ export function ReactionBar({
   onSelect: (key: ReactionKey) => void;
   compact?: boolean;
 }) {
+  const { locale, isEn } = useLocale();
   const [coolingDown, setCoolingDown] = useState(false);
 
   const handleClick = (key: ReactionKey) => {
@@ -79,21 +84,24 @@ export function ReactionBar({
 
   return (
     <div className="flex items-center gap-1">
-      {REACTION_OPTIONS.map((item) => (
-        <button
-          key={item.key}
-          type="button"
-          disabled={coolingDown}
-          onClick={() => handleClick(item.key)}
-          title={item.label}
-          aria-label={`${item.label} 이모지 보내기`}
-          className={`flex items-center justify-center rounded-lg border border-white/15 bg-black/60 transition hover:-translate-y-0.5 hover:border-red-400/70 hover:bg-red-950/60 active:scale-95 disabled:opacity-50 ${
-            compact ? "h-7 w-7 text-sm" : "h-9 w-9 text-lg"
-          }`}
-        >
-          <span className="leading-none">{item.emoji}</span>
-        </button>
-      ))}
+      {REACTION_OPTIONS.map((item) => {
+        const label = REACTION_LABELS[locale][item.key] ?? item.label;
+        return (
+          <button
+            key={item.key}
+            type="button"
+            disabled={coolingDown}
+            onClick={() => handleClick(item.key)}
+            title={label}
+            aria-label={isEn ? `Send ${label} emoji` : `${label} 이모지 보내기`}
+            className={`flex items-center justify-center rounded-lg border border-white/15 bg-black/60 transition hover:-translate-y-0.5 hover:border-red-400/70 hover:bg-red-950/60 active:scale-95 disabled:opacity-50 ${
+              compact ? "h-7 w-7 text-sm" : "h-9 w-9 text-lg"
+            }`}
+          >
+            <span className="leading-none">{item.emoji}</span>
+          </button>
+        );
+      })}
     </div>
   );
 }

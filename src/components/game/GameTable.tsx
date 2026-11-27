@@ -1,6 +1,7 @@
 "use client";
 
-import { useMemo, useState, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { LanguageToggle } from "@/components/LanguageToggle";
 import { LimitDice } from "@/components/game/LimitDice";
 import { PlayingCard } from "@/components/game/PlayingCard";
 import { ReactionBar, ReactionBubble } from "@/components/game/ReactionUI";
@@ -15,6 +16,7 @@ import {
   getMaxPhaseBet,
   getPlayerCards,
 } from "@/lib/game-engine";
+import { localizeGameLog, useLocale, type Locale } from "@/lib/i18n";
 import type {
   GameAction,
   GamePhase,
@@ -28,6 +30,7 @@ interface GameTableProps {
   myPlayerId: string;
   busy: boolean;
   onAction: (action: GameAction) => void;
+  onAutoNextRound: (expectedRound: number) => void;
   onSendReaction: (key: ReactionKey) => void;
   onLeaveRoom: () => void;
   onOpenRules: () => void;
@@ -39,13 +42,25 @@ interface OrderedSeatEntry {
   player: PlayerState;
 }
 
-const PHASE_STEPS: ReadonlyArray<{ key: GamePhase; label: string }> = [
-  { key: "REVEAL_SELECT", label: "1장 공개" },
-  { key: "BETTING_1", label: "1차 베팅" },
-  { key: "HIT_STAY", label: "Hit / Stay" },
-  { key: "BETTING_2", label: "2차 베팅" },
-  { key: "ROUND_RESULT", label: "쇼다운" },
-];
+const PHASE_STEPS: Record<
+  Locale,
+  ReadonlyArray<{ key: GamePhase; label: string }>
+> = {
+  ko: [
+    { key: "REVEAL_SELECT", label: "1장 공개" },
+    { key: "BETTING_1", label: "1차 베팅" },
+    { key: "HIT_STAY", label: "Hit / Stay" },
+    { key: "BETTING_2", label: "2차 베팅" },
+    { key: "ROUND_RESULT", label: "쇼다운" },
+  ],
+  en: [
+    { key: "REVEAL_SELECT", label: "Reveal 1" },
+    { key: "BETTING_1", label: "Betting 1" },
+    { key: "HIT_STAY", label: "Hit / Stay" },
+    { key: "BETTING_2", label: "Betting 2" },
+    { key: "ROUND_RESULT", label: "Showdown" },
+  ],
+};
 
 /**
  * 와이드 데스크톱 말굽형(반달) 홀덤바 테이블 좌석 좌표 (최대 5인: 나 + 상대 1~4명)
@@ -64,7 +79,30 @@ const ARC_SLOT_CLASSES: Record<number, string[]> = {
   4: ["left-5 bottom-4", "left-5 top-4", "right-5 top-4", "right-5 bottom-4"],
 };
 
-function getPhaseLabel(phase: GamePhase, isFoldWin: boolean): string {
+function getPhaseLabel(
+  phase: GamePhase,
+  isFoldWin: boolean,
+  isEn: boolean
+): string {
+  if (isEn) {
+    switch (phase) {
+      case "REVEAL_SELECT":
+        return "Choose 1 Card to Reveal";
+      case "BETTING_1":
+        return "1st Betting Round";
+      case "HIT_STAY":
+        return "Extra Cards (Hit / Stay)";
+      case "BETTING_2":
+        return "2nd Betting Round";
+      case "ROUND_RESULT":
+        return isFoldWin ? "Fold Victory" : "Showdown Result";
+      case "GAME_OVER":
+        return "Final Champion Decided";
+      default:
+        return "Lobby";
+    }
+  }
+
   switch (phase) {
     case "REVEAL_SELECT":
       return "공개할 카드 1장 선택";
@@ -83,7 +121,22 @@ function getPhaseLabel(phase: GamePhase, isFoldWin: boolean): string {
   }
 }
 
-function getWinReasonText(reason: string): string {
+function getWinReasonText(reason: string, isEn: boolean): string {
+  if (isEn) {
+    switch (reason) {
+      case "FOLD_WIN":
+        return "Won by All Others Folding";
+      case "SHOWDOWN_WIN":
+        return "Showdown Highest Hand Win";
+      case "TIE_DRAW":
+        return "Tie Draw (Pot Split)";
+      case "ALL_BUST_DRAW":
+        return "All Players Busted (Pot Split)";
+      default:
+        return "Round Ended";
+    }
+  }
+
   switch (reason) {
     case "FOLD_WIN":
       return "다른 참여자 전원 포기 승리";
@@ -112,15 +165,60 @@ function getDesktopHoverSnapshot(): boolean {
   return window.matchMedia(DESKTOP_HOVER_QUERY).matches;
 }
 
+function RoundAutoAdvanceBadge({
+  isFinalRound,
+  isEn,
+}: {
+  isFinalRound: boolean;
+  isEn: boolean;
+}) {
+  const [secondsLeft, setSecondsLeft] = useState(3);
+
+  useEffect(() => {
+    const intervalId = window.setInterval(() => {
+      setSecondsLeft((prev) => Math.max(0, prev - 1));
+    }, 1000);
+
+    return () => {
+      window.clearInterval(intervalId);
+    };
+  }, []);
+
+  return (
+    <div className="flex flex-col items-end gap-1">
+      <span className="inline-flex items-center gap-1.5 rounded-xl border border-red-500/45 bg-red-600/20 px-3 py-1.5 text-xs font-extrabold text-red-200">
+        <span className="h-2 w-2 animate-pulse rounded-full bg-red-400" />
+        {secondsLeft > 0
+          ? isFinalRound
+            ? isEn
+              ? `Final result in ${secondsLeft}s`
+              : `${secondsLeft}초 후 최종 결과 발표`
+            : isEn
+              ? `Next round in ${secondsLeft}s`
+              : `${secondsLeft}초 후 다음 라운드 시작`
+          : isFinalRound
+            ? isEn
+              ? "Loading final result..."
+              : "최종 결과로 이동 중..."
+            : isEn
+              ? "Starting next round..."
+              : "다음 라운드 시작 중..."}
+      </span>
+    </div>
+  );
+}
+
 export function GameTable({
   room,
   myPlayerId,
   busy,
   onAction,
+  onAutoNextRound,
   onSendReaction,
   onLeaveRoom,
   onOpenRules,
 }: GameTableProps) {
+  const { locale, isEn } = useLocale();
   const [pendingRevealIdx, setPendingRevealIdx] = useState<number | null>(null);
   const [raiseInput, setRaiseInput] = useState<number | null>(null);
   const [peekingHand, setPeekingHand] = useState(false);
@@ -131,11 +229,33 @@ export function GameTable({
   );
 
   const isHost = room.hostId === myPlayerId;
+  const autoNextRef = useRef(onAutoNextRound);
+
+  useEffect(() => {
+    autoNextRef.current = onAutoNextRound;
+  }, [onAutoNextRound]);
+
+  // 라운드 종료 후 3초 뒤 자동으로 다음 라운드(또는 최종 우승 화면)로 전환
+  useEffect(() => {
+    if (room.phase !== "ROUND_RESULT") return;
+    // 방장은 정확히 3초 후 실행, 방장 이탈 대비 다른 클라이언트는 4.5초 후 폴백 실행
+    const delayMs = isHost ? 3000 : 4500;
+    const targetRound = room.round;
+    const timerId = window.setTimeout(() => {
+      autoNextRef.current(targetRound);
+    }, delayMs);
+
+    return () => {
+      window.clearTimeout(timerId);
+    };
+  }, [room.phase, room.round, isHost]);
+
   const me = room.players[myPlayerId] ?? null;
   const firstPlayerId = room.seatOrder[room.firstPlayerSeatIndex] ?? null;
   const isMyTurn = room.turnPlayerId === myPlayerId;
   const maxPhaseBet = useMemo(() => getMaxPhaseBet(room), [room]);
   const aliveIds = useMemo(() => getAlivePlayerIds(room), [room]);
+  const phaseSteps = PHASE_STEPS[locale];
 
   const roundTurnOrder = useMemo<OrderedSeatEntry[]>(() => {
     const total = room.seatOrder.length;
@@ -203,6 +323,13 @@ export function GameTable({
 
   const myCards = me ? getPlayerCards(me) : [];
   const mySum = getCardSum(myCards);
+  const myRevealedInitial = me
+    ? me.initialHand.find((c) => c.id === me.revealedCardId)
+    : undefined;
+  const myPublicCards = me
+    ? [...(myRevealedInitial ? [myRevealedInitial] : []), ...me.extraCards]
+    : [];
+  const myPublicSum = getCardSum(myPublicCards);
   const myIsBust = room.limitNumber !== null && mySum > room.limitNumber;
 
   const isBettingPhase =
@@ -222,11 +349,23 @@ export function GameTable({
   const isShowdown =
     room.phase === "ROUND_RESULT" || room.phase === "GAME_OVER";
   const isFoldWin = room.roundSummary?.winReason === "FOLD_WIN";
+  const isFoldWinnerRevealed = Boolean(
+    isFoldWin && room.roundSummary?.foldWinnerRevealed
+  );
+  const amIFoldWinner = Boolean(
+    room.phase === "ROUND_RESULT" &&
+      isFoldWin &&
+      room.roundSummary?.winnerIds.includes(myPlayerId)
+  );
   const shouldRevealShowdownCards = isShowdown && !isFoldWin;
-  const hoverPeekEnabled = isDesktopHover && !shouldRevealShowdownCards;
+  const isMyHandPubliclyRevealed =
+    shouldRevealShowdownCards ||
+    (isFoldWinnerRevealed &&
+      Boolean(room.roundSummary?.winnerIds.includes(myPlayerId)));
+  const hoverPeekEnabled = isDesktopHover && !isMyHandPubliclyRevealed;
   const isPeekingMySecret = !hoverPeekEnabled || peekingHand;
 
-  const currentPhaseIndex = PHASE_STEPS.findIndex(
+  const currentPhaseIndex = phaseSteps.findIndex(
     (step) => step.key === room.phase
   );
 
@@ -249,7 +388,11 @@ export function GameTable({
     const isTurn = room.turnPlayerId === player.id;
     const isFirst = firstPlayerId === player.id;
     const showAllCards =
-      shouldRevealShowdownCards && !player.folded && !player.eliminated;
+      (shouldRevealShowdownCards ||
+        (isFoldWinnerRevealed &&
+          Boolean(room.roundSummary?.winnerIds.includes(player.id)))) &&
+      !player.folded &&
+      !player.eliminated;
 
     const revealedInitial = player.initialHand.find(
       (c) => c.id === player.revealedCardId
@@ -263,13 +406,16 @@ export function GameTable({
     const visibleSum = getCardSum(visibleCards);
 
     const statusBadge = player.eliminated
-      ? { text: "탈락", cls: "bg-red-950 text-red-400" }
+      ? { text: isEn ? "OUT" : "탈락", cls: "bg-red-950 text-red-400" }
       : player.folded
-        ? { text: "포기", cls: "bg-zinc-800 text-zinc-400" }
+        ? { text: isEn ? "FOLD" : "포기", cls: "bg-zinc-800 text-zinc-400" }
         : room.phase === "REVEAL_SELECT"
           ? player.selectedRevealIndex !== null
-            ? { text: "완료", cls: "bg-white/15 text-white" }
-            : { text: "선택중", cls: "bg-red-600/30 text-red-200" }
+            ? { text: isEn ? "READY" : "완료", cls: "bg-white/15 text-white" }
+            : {
+                text: isEn ? "PICKING" : "선택중",
+                cls: "bg-red-600/30 text-red-200",
+              }
           : player.stayed && room.phase === "HIT_STAY"
             ? { text: "STAY", cls: "bg-white/15 text-zinc-100" }
             : null;
@@ -294,10 +440,10 @@ export function GameTable({
         {/* 빨간 원형 '선' 마커 */}
         {isFirst && !player.eliminated && (
           <span
-            className="absolute -top-2.5 -right-2.5 flex h-7 w-7 items-center justify-center rounded-full border-2 border-red-200/80 bg-gradient-to-br from-red-500 to-red-700 text-[11px] font-black text-white shadow-[0_4px_12px_rgba(220,38,38,0.65)]"
-            title="이번 라운드 선 플레이어"
+            className="absolute -top-2.5 -right-2.5 flex h-7 w-7 items-center justify-center rounded-full border-2 border-red-200/80 bg-gradient-to-br from-red-500 to-red-700 text-[10px] font-black text-white shadow-[0_4px_12px_rgba(220,38,38,0.65)]"
+            title={isEn ? "1st Player this round" : "이번 라운드 선 플레이어"}
           >
-            선
+            {isEn ? "1st" : "선"}
           </span>
         )}
 
@@ -337,14 +483,22 @@ export function GameTable({
 
             <div className="mt-0.5 flex flex-wrap items-center gap-x-2 text-[11px] text-zinc-300">
               <span className="font-mono font-bold text-amber-300">
-                {player.chips}칩
+                {isEn ? `${player.chips}c` : `${player.chips}칩`}
               </span>
               {isBettingPhase && !player.folded && !player.eliminated && (
-                <span className="text-red-300">베팅 {player.phaseBet}</span>
+                <span className="text-red-300">
+                  {isEn ? `Bet ${player.phaseBet}` : `베팅 ${player.phaseBet}`}
+                </span>
               )}
               {!player.eliminated && visibleCards.length > 0 && (
                 <span className="text-zinc-400">
-                  {showAllCards ? "합" : "공개"}{" "}
+                  {showAllCards
+                    ? isEn
+                      ? "Sum"
+                      : "합"
+                    : isEn
+                      ? "Open"
+                      : "공개"}{" "}
                   <strong className="text-white">{visibleSum}</strong>
                 </span>
               )}
@@ -365,7 +519,9 @@ export function GameTable({
                   faceDown={!isRevealed}
                   badge={
                     !showAllCards && card.id === player.revealedCardId
-                      ? "공개"
+                      ? isEn
+                        ? "Open"
+                        : "공개"
                       : undefined
                   }
                   badgeTone="light"
@@ -377,7 +533,7 @@ export function GameTable({
               <PlayingCard
                 key={card.id}
                 card={card}
-                badge="추가"
+                badge={isEn ? "Hit" : "추가"}
                 badgeTone="red"
                 size={isArcDesktop ? "mini" : "compact"}
               />
@@ -399,21 +555,28 @@ export function GameTable({
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-2.5">
           <div>
             <p className="text-[11px] font-bold text-red-400">
-              ROUND {room.roundSummary.round} 결과 ·{" "}
-              {getWinReasonText(room.roundSummary.winReason)}
+              {isEn
+                ? `ROUND ${room.roundSummary.round} Result · `
+                : `ROUND ${room.roundSummary.round} 결과 · `}
+              {getWinReasonText(room.roundSummary.winReason, isEn)}
             </p>
             <h2 className="mt-0.5 text-lg font-extrabold text-white">
-              승리:{" "}
+              {isEn ? "Winner: " : "승리: "}
               {room.roundSummary.winnerIds
-                .map((id) => room.players[id]?.name ?? "플레이어")
+                .map(
+                  (id) =>
+                    room.players[id]?.name ?? (isEn ? "Player" : "플레이어")
+                )
                 .join(", ")}{" "}
               <span className="text-amber-300">
-                (팟 {room.roundSummary.pot}칩)
+                {isEn
+                  ? `(Pot ${room.roundSummary.pot})`
+                  : `(팟 ${room.roundSummary.pot}칩)`}
               </span>
             </h2>
             {nextRoundFirstPlayerName && (
               <p className="text-[11px] text-zinc-400">
-                다음 라운드 선:{" "}
+                {isEn ? "Next 1st Player: " : "다음 라운드 선: "}
                 <strong className="text-zinc-200">
                   {nextRoundFirstPlayerName}
                 </strong>
@@ -421,20 +584,19 @@ export function GameTable({
             )}
           </div>
 
-          {isHost ? (
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => onAction({ type: "NEXT_ROUND" })}
-              className="rounded-xl bg-red-600 px-4 py-2 text-xs font-extrabold text-white shadow hover:bg-red-500 disabled:opacity-50"
-            >
-              {aliveIds.length <= 1 ? "최종 우승자 확인" : "다음 라운드 시작"}
-            </button>
-          ) : (
-            <span className="rounded-xl border border-white/10 bg-white/5 px-3 py-1.5 text-[11px] text-zinc-300">
-              방장 진행 대기 중...
-            </span>
-          )}
+          <RoundAutoAdvanceBadge
+            key={`auto-next-r${room.round}`}
+            isFinalRound={aliveIds.length <= 1}
+            isEn={isEn}
+          />
+        </div>
+
+        {/* 3초 자동 진행 프로그레스 바 */}
+        <div className="mt-2.5 h-1 w-full overflow-hidden rounded-full bg-white/10">
+          <div
+            key={`bar-r${room.round}`}
+            className="animate-countdown-3s h-full w-full rounded-full bg-gradient-to-r from-red-600 to-red-400"
+          />
         </div>
 
         <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2">
@@ -456,59 +618,112 @@ export function GameTable({
                   <div className="flex shrink-0 items-center gap-1 text-[10px] font-bold">
                     {res.folded ? (
                       <span className="rounded-full bg-zinc-800 px-2 py-0.5 text-zinc-400">
-                        포기
+                        {isEn ? "Folded" : "포기"}
                       </span>
-                    ) : isFoldWin ? (
+                    ) : isFoldWin && !isFoldWinnerRevealed ? (
                       <span className="rounded-full bg-white/15 px-2 py-0.5 text-zinc-200">
-                        패 비공개 승리
+                        {isEn ? "Hidden Win" : "패 비공개 승리"}
                       </span>
                     ) : res.isBust ? (
-                      <span className="rounded-full bg-red-600/30 px-2 py-0.5 text-red-300">
-                        버스트 ({res.sum})
-                      </span>
+                      <>
+                        {isFoldWin && (
+                          <span className="rounded-full bg-amber-400/20 px-2 py-0.5 text-amber-200">
+                            {isEn ? "Shown" : "패 공개"}
+                          </span>
+                        )}
+                        <span className="rounded-full bg-red-600/30 px-2 py-0.5 text-red-300">
+                          {isEn ? `Bust (${res.sum})` : `버스트 (${res.sum})`}
+                        </span>
+                      </>
                     ) : (
-                      <span className="rounded-full bg-white/15 px-2 py-0.5 text-white">
-                        합 {res.sum} · {res.cardCount}장
-                      </span>
+                      <>
+                        {isFoldWin && (
+                          <span className="rounded-full bg-amber-400/20 px-2 py-0.5 text-amber-200">
+                            {isEn ? "Shown" : "패 공개"}
+                          </span>
+                        )}
+                        <span className="rounded-full bg-white/15 px-2 py-0.5 text-white">
+                          {isEn
+                            ? `Sum ${res.sum} · ${res.cardCount} cards`
+                            : `합 ${res.sum} · ${res.cardCount}장`}
+                        </span>
+                      </>
                     )}
                     {res.payout > 0 && (
                       <span className="rounded-full bg-amber-400 px-2 py-0.5 text-amber-950">
-                        +{res.payout}칩
+                        {isEn ? `+${res.payout}` : `+${res.payout}칩`}
                       </span>
                     )}
                   </div>
                 </div>
                 {!res.folded && (
-                  <div className="mt-2 flex flex-wrap gap-1">
-                    {isFoldWin && playerObj ? (
-                      <>
-                        {playerObj.initialHand.map((c) => {
-                          const isPublic = c.id === playerObj.revealedCardId;
-                          return (
+                  <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap gap-1">
+                      {isFoldWin && playerObj ? (
+                        <>
+                          {playerObj.initialHand.map((c) => {
+                            const isPublic = c.id === playerObj.revealedCardId;
+                            const showFace = isPublic || isFoldWinnerRevealed;
+                            return (
+                              <PlayingCard
+                                key={c.id}
+                                card={c}
+                                faceDown={!showFace}
+                                badge={
+                                  isPublic
+                                    ? isEn
+                                      ? "Open"
+                                      : "공개"
+                                    : isFoldWinnerRevealed
+                                      ? isEn
+                                        ? "Shown"
+                                        : "오픈"
+                                      : undefined
+                                }
+                                badgeTone={isPublic ? "light" : "red"}
+                                size="mini"
+                              />
+                            );
+                          })}
+                          {playerObj.extraCards.map((c) => (
                             <PlayingCard
                               key={c.id}
                               card={c}
-                              faceDown={!isPublic}
-                              badge={isPublic ? "공개" : undefined}
-                              badgeTone="light"
+                              badge={isEn ? "Hit" : "추가"}
+                              badgeTone="red"
                               size="mini"
                             />
-                          );
-                        })}
-                        {playerObj.extraCards.map((c) => (
-                          <PlayingCard
-                            key={c.id}
-                            card={c}
-                            badge="추가"
-                            badgeTone="red"
-                            size="mini"
-                          />
-                        ))}
-                      </>
-                    ) : (
-                      res.cards.map((c) => (
-                        <PlayingCard key={c.id} card={c} size="mini" />
-                      ))
+                          ))}
+                        </>
+                      ) : (
+                        res.cards.map((c) => (
+                          <PlayingCard key={c.id} card={c} size="mini" />
+                        ))
+                      )}
+                    </div>
+
+                    {amIFoldWinner && res.playerId === myPlayerId && (
+                      <div className="shrink-0">
+                        {isFoldWinnerRevealed ? (
+                          <span className="inline-flex items-center rounded-lg border border-amber-400/40 bg-amber-400/15 px-2.5 py-1.5 text-[11px] font-bold text-amber-200">
+                            {isEn ? "Hand Shown" : "내 패 공개됨"}
+                          </span>
+                        ) : (
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() =>
+                              onAction({
+                                type: "REVEAL_FOLD_WIN_HAND",
+                                expectedRound: room.round,
+                              })
+                            }
+                            className="rounded-lg bg-amber-400 px-3 py-1.5 text-[11px] font-extrabold text-amber-950 shadow hover:bg-amber-300 disabled:opacity-50"
+                          >
+                            {isEn ? "Show My Hand" : "내 패 공개하기"}
+                          </button>
+                        )}
+                      </div>
                     )}
                   </div>
                 )}
@@ -529,11 +744,17 @@ export function GameTable({
         </p>
         <h2 className="mt-2 text-3xl font-black text-white">
           {room.championId
-            ? `${room.players[room.championId]?.name}님 최종 우승!`
-            : "게임 종료"}
+            ? isEn
+              ? `${room.players[room.championId]?.name} Wins!`
+              : `${room.players[room.championId]?.name}님 최종 우승!`
+            : isEn
+              ? "Game Over"
+              : "게임 종료"}
         </h2>
         <p className="mt-1.5 text-sm text-zinc-200">
-          총 {room.round}라운드 만에 최후의 1인이 결정되었습니다.
+          {isEn
+            ? `Last survivor decided after ${room.round} rounds.`
+            : `총 ${room.round}라운드 만에 최후의 1인이 결정되었습니다.`}
         </p>
         {isHost ? (
           <button
@@ -542,11 +763,15 @@ export function GameTable({
             onClick={() => onAction({ type: "RESET_TO_LOBBY" })}
             className="mt-4 rounded-xl bg-red-600 px-6 py-2.5 text-sm font-extrabold text-white hover:bg-red-500 disabled:opacity-50"
           >
-            대기실로 돌아가기 (새 게임)
+            {isEn
+              ? "Back to Lobby (New Game)"
+              : "대기실로 돌아가기 (새 게임)"}
           </button>
         ) : (
           <p className="mt-3 text-xs text-zinc-300">
-            방장이 대기실로 돌아가면 새 게임을 시작할 수 있습니다.
+            {isEn
+              ? "Waiting for the host to return to the lobby for a new game."
+              : "방장이 대기실로 돌아가면 새 게임을 시작할 수 있습니다."}
           </p>
         )}
       </div>
@@ -570,16 +795,21 @@ export function GameTable({
               R{room.round}
             </span>
             <span className="hidden text-[11px] text-zinc-400 xl:inline">
-              기본 <strong className="text-zinc-200">{room.ante}칩</strong>
+              {isEn ? "Ante " : "기본 "}
+              <strong className="text-zinc-200">
+                {isEn ? room.ante : `${room.ante}칩`}
+              </strong>
               <span className="ml-1 text-zinc-500">
-                ({nextAnteIncreaseRound}R→{room.ante + 1}칩)
+                {isEn
+                  ? `(${nextAnteIncreaseRound}R→${room.ante + 1})`
+                  : `(${nextAnteIncreaseRound}R→${room.ante + 1}칩)`}
               </span>
             </span>
           </div>
 
           {/* 중앙 5단계 쉐브론(Chevron) 화살표 박스 진행 바 */}
           <div className="flex max-w-full items-center overflow-x-auto py-0.5 text-[11px] lg:justify-self-center">
-            {PHASE_STEPS.map((step, idx) => {
+            {phaseSteps.map((step, idx) => {
               const isCurrent = room.phase === step.key;
               const isPassed =
                 currentPhaseIndex !== -1 && idx < currentPhaseIndex;
@@ -619,14 +849,15 @@ export function GameTable({
               onClick={onOpenRules}
               className="rounded-lg border border-red-500/35 bg-red-600/15 px-2.5 py-1 text-[11px] font-semibold text-red-200 hover:bg-red-600/25"
             >
-              도움말 · 덱
+              {isEn ? "Help · Deck" : "도움말 · 덱"}
             </button>
+            <LanguageToggle compact />
             <button
               type="button"
               onClick={onLeaveRoom}
               className="rounded-lg border border-white/15 bg-black/50 px-2.5 py-1 text-[11px] font-semibold text-zinc-300 hover:bg-white/10"
             >
-              나가기
+              {isEn ? "Leave" : "나가기"}
             </button>
           </div>
         </header>
@@ -635,78 +866,78 @@ export function GameTable({
         <section className="relative hidden min-h-[400px] flex-1 overflow-visible rounded-[1.75rem] border border-red-500/25 bg-gradient-to-b from-zinc-950/90 via-[#120609] to-black/95 shadow-[inset_0_0_70px_rgba(0,0,0,0.85)] lg:block">
           {/* 말굽형(반달) 펠트 테이블 SVG */}
           <div className="pointer-events-none absolute inset-0 overflow-hidden rounded-[1.75rem]">
-          <svg
-            viewBox="0 0 1000 500"
-            className="h-full w-full"
-            preserveAspectRatio="xMidYMid meet"
-            aria-hidden="true"
-          >
-            <defs>
-              <radialGradient id="devilFelt" cx="50%" cy="38%" r="65%">
-                <stop offset="0%" stopColor="#661222" />
-                <stop offset="55%" stopColor="#2e070e" />
-                <stop offset="100%" stopColor="#120306" />
-              </radialGradient>
-              <linearGradient
-                id="leatherRail"
-                x1="0%"
-                y1="0%"
-                x2="0%"
-                y2="100%"
-              >
-                <stop offset="0%" stopColor="#2a2225" />
-                <stop offset="50%" stopColor="#120e10" />
-                <stop offset="100%" stopColor="#070506" />
-              </linearGradient>
-              <filter
-                id="tableShadow"
-                x="-10%"
-                y="-10%"
-                width="120%"
-                height="120%"
-              >
-                <feDropShadow
-                  dx="0"
-                  dy="12"
-                  stdDeviation="16"
-                  floodColor="#000000"
-                  floodOpacity="0.85"
-                />
-              </filter>
-            </defs>
+            <svg
+              viewBox="0 0 1000 500"
+              className="h-full w-full"
+              preserveAspectRatio="xMidYMid meet"
+              aria-hidden="true"
+            >
+              <defs>
+                <radialGradient id="devilFelt" cx="50%" cy="38%" r="65%">
+                  <stop offset="0%" stopColor="#661222" />
+                  <stop offset="55%" stopColor="#2e070e" />
+                  <stop offset="100%" stopColor="#120306" />
+                </radialGradient>
+                <linearGradient
+                  id="leatherRail"
+                  x1="0%"
+                  y1="0%"
+                  x2="0%"
+                  y2="100%"
+                >
+                  <stop offset="0%" stopColor="#2a2225" />
+                  <stop offset="50%" stopColor="#120e10" />
+                  <stop offset="100%" stopColor="#070506" />
+                </linearGradient>
+                <filter
+                  id="tableShadow"
+                  x="-10%"
+                  y="-10%"
+                  width="120%"
+                  height="120%"
+                >
+                  <feDropShadow
+                    dx="0"
+                    dy="12"
+                    stdDeviation="16"
+                    floodColor="#000000"
+                    floodOpacity="0.85"
+                  />
+                </filter>
+              </defs>
 
-            {/* 외곽 블랙 가죽 쿠션 레일 */}
-            <path
-              d="M 85 95 A 415 375 0 0 0 915 95 L 680 95 A 180 155 0 0 1 320 95 Z"
-              fill="url(#leatherRail)"
-              stroke="#dc2626"
-              strokeOpacity="0.35"
-              strokeWidth="3"
-              filter="url(#tableShadow)"
-            />
-            {/* 내부 크림슨 벨벳 펠트 */}
-            <path
-              d="M 114 112 A 386 346 0 0 0 886 112 L 700 112 A 200 174 0 0 1 300 112 Z"
-              fill="url(#devilFelt)"
-              stroke="#ef4444"
-              strokeOpacity="0.32"
-              strokeWidth="2"
-            />
-            {/* 내측 장식 아크 */}
-            <path
-              d="M 148 128 A 352 312 0 0 0 852 128"
-              fill="none"
-              stroke="rgba(255,255,255,0.12)"
-              strokeWidth="1.5"
-              strokeDasharray="6 6"
-            />
-            <path
-              d="M 275 128 A 225 198 0 0 0 725 128"
-              fill="none"
-              stroke="rgba(239,68,68,0.28)"
-              strokeWidth="1.5"
-            />
-          </svg>
+              {/* 외곽 블랙 가죽 쿠션 레일 */}
+              <path
+                d="M 85 95 A 415 375 0 0 0 915 95 L 680 95 A 180 155 0 0 1 320 95 Z"
+                fill="url(#leatherRail)"
+                stroke="#dc2626"
+                strokeOpacity="0.35"
+                strokeWidth="3"
+                filter="url(#tableShadow)"
+              />
+              {/* 내부 크림슨 벨벳 펠트 */}
+              <path
+                d="M 114 112 A 386 346 0 0 0 886 112 L 700 112 A 200 174 0 0 1 300 112 Z"
+                fill="url(#devilFelt)"
+                stroke="#ef4444"
+                strokeOpacity="0.32"
+                strokeWidth="2"
+              />
+              {/* 내측 장식 아크 */}
+              <path
+                d="M 148 128 A 352 312 0 0 0 852 128"
+                fill="none"
+                stroke="rgba(255,255,255,0.12)"
+                strokeWidth="1.5"
+                strokeDasharray="6 6"
+              />
+              <path
+                d="M 275 128 A 225 198 0 0 0 725 128"
+                fill="none"
+                stroke="rgba(239,68,68,0.28)"
+                strokeWidth="1.5"
+              />
+            </svg>
           </div>
 
           {/* 상단 중앙(12시 딜러 베이): [한계 숫자 전광판] + [DEALER] + [베팅 칩 전광판] */}
@@ -714,7 +945,8 @@ export function GameTable({
             {/* 왼쪽 전광판: 한계 숫자 + 8면 주사위 */}
             <div className="flex w-36 flex-col items-center rounded-2xl border border-red-500/45 bg-gradient-to-b from-zinc-900/95 via-zinc-950 to-black px-3 py-2 text-center shadow-xl">
               <p className="text-[10px] font-bold tracking-wider text-zinc-200">
-                <span className="mr-1 text-red-500">✦</span>한계 숫자
+                <span className="mr-1 text-red-500">✦</span>
+                {isEn ? "LIMIT" : "한계 숫자"}
                 <span className="ml-1 text-red-500">✦</span>
               </p>
               <div className="mt-1">
@@ -726,7 +958,9 @@ export function GameTable({
                   size="sm"
                 />
               </div>
-              <p className="mt-0.5 text-[9px] text-zinc-400">5~12 8면 주사위</p>
+              <p className="mt-0.5 text-[9px] text-zinc-400">
+                {isEn ? "5–12 d8 Die" : "5~12 8면 주사위"}
+              </p>
             </div>
 
             {/* 중앙 딜러 */}
@@ -740,7 +974,8 @@ export function GameTable({
             {/* 오른쪽 전광판: 베팅 칩 (D × POT) */}
             <div className="flex w-36 flex-col items-center rounded-2xl border border-red-500/35 bg-gradient-to-b from-zinc-900/95 via-zinc-950 to-black px-3 py-2 text-center shadow-xl">
               <p className="text-[10px] font-bold tracking-wider text-zinc-200">
-                <span className="mr-1 text-red-500">✦</span>베팅 칩
+                <span className="mr-1 text-red-500">✦</span>
+                {isEn ? "POT CHIPS" : "베팅 칩"}
                 <span className="ml-1 text-red-500">✦</span>
               </p>
               <div className="my-1.5 flex items-center justify-center gap-1.5">
@@ -751,8 +986,9 @@ export function GameTable({
                 </span>
               </div>
               <p className="text-[9px] text-zinc-400">
-                기준 <strong className="text-white">{room.currentBet}</strong> ·
-                기본 {room.ante}
+                {isEn ? "Bet " : "기준 "}
+                <strong className="text-white">{room.currentBet}</strong> ·{" "}
+                {isEn ? `Ante ${room.ante}` : `기본 ${room.ante}`}
               </p>
             </div>
           </div>
@@ -768,16 +1004,24 @@ export function GameTable({
               </div>
               <div className="text-left">
                 <p className="text-xs font-extrabold text-white">
-                  {getPhaseLabel(room.phase, isFoldWin)}
+                  {getPhaseLabel(room.phase, isFoldWin, isEn)}
                 </p>
                 <p className="text-[11px] text-zinc-300">
                   {room.phase === "REVEAL_SELECT"
-                    ? "모든 플레이어 1장 선택 중"
+                    ? isEn
+                      ? "All players selecting 1 card"
+                      : "모든 플레이어 1장 선택 중"
                     : turnPlayerName
                       ? isMyTurn
-                        ? "지금 내 차례입니다!"
-                        : `${turnPlayerName}님의 차례`
-                      : `남은 추가 카드 ${room.deck.length}장`}
+                        ? isEn
+                          ? "It's your turn!"
+                          : "지금 내 차례입니다!"
+                        : isEn
+                          ? `${turnPlayerName}'s turn`
+                          : `${turnPlayerName}님의 차례`
+                      : isEn
+                        ? `${room.deck.length} extra cards left`
+                        : `남은 추가 카드 ${room.deck.length}장`}
                 </p>
               </div>
             </div>
@@ -810,7 +1054,7 @@ export function GameTable({
                       {player.name}
                       {isFirst && (
                         <span className="ml-0.5 rounded-full bg-red-500 px-1 text-[8px] font-black text-white">
-                          선
+                          {isEn ? "1st" : "선"}
                         </span>
                       )}
                     </span>
@@ -849,7 +1093,8 @@ export function GameTable({
           <div className="grid grid-cols-2 gap-2">
             <div className="flex flex-col items-center rounded-2xl border border-red-500/40 bg-gradient-to-b from-zinc-900 to-black px-3 py-2 text-center">
               <p className="text-[11px] font-bold text-zinc-200">
-                <span className="mr-1 text-red-500">✦</span>한계 숫자
+                <span className="mr-1 text-red-500">✦</span>
+                {isEn ? "LIMIT" : "한계 숫자"}
                 <span className="ml-1 text-red-500">✦</span>
               </p>
               <div className="mt-1">
@@ -864,7 +1109,8 @@ export function GameTable({
             </div>
             <div className="flex flex-col items-center justify-center rounded-2xl border border-red-500/30 bg-gradient-to-b from-zinc-900 to-black px-3 py-2 text-center">
               <p className="text-[11px] font-bold text-zinc-200">
-                <span className="mr-1 text-red-500">✦</span>베팅 칩
+                <span className="mr-1 text-red-500">✦</span>
+                {isEn ? "POT CHIPS" : "베팅 칩"}
                 <span className="ml-1 text-red-500">✦</span>
               </p>
               <div className="mt-1 flex items-center gap-1.5">
@@ -875,7 +1121,9 @@ export function GameTable({
                 </span>
               </div>
               <p className="mt-0.5 text-[10px] text-zinc-400">
-                기준 {room.currentBet} · 덱 {room.deck.length}장
+                {isEn
+                  ? `Bet ${room.currentBet} · Deck ${room.deck.length}`
+                  : `기준 ${room.currentBet} · 덱 ${room.deck.length}장`}
               </p>
             </div>
           </div>
@@ -886,13 +1134,17 @@ export function GameTable({
           <div className="space-y-2 rounded-2xl border border-red-500/20 bg-gradient-to-b from-red-950/35 via-zinc-950 to-black p-3">
             <div className="flex items-center justify-between text-xs">
               <span className="font-bold text-white">
-                {getPhaseLabel(room.phase, isFoldWin)}
+                {getPhaseLabel(room.phase, isFoldWin, isEn)}
               </span>
               <span className="text-zinc-300">
                 {turnPlayerName
                   ? isMyTurn
-                    ? "내 차례!"
-                    : `${turnPlayerName}님 차례`
+                    ? isEn
+                      ? "Your Turn!"
+                      : "내 차례!"
+                    : isEn
+                      ? `${turnPlayerName}'s turn`
+                      : `${turnPlayerName}님 차례`
                   : ""}
               </span>
             </div>
@@ -920,10 +1172,10 @@ export function GameTable({
           >
             {firstPlayerId === me.id && !me.eliminated && (
               <span
-                className="absolute -top-3 right-4 flex h-7 w-7 items-center justify-center rounded-full border-2 border-red-200/80 bg-gradient-to-br from-red-500 to-red-700 text-[11px] font-black text-white shadow-[0_4px_12px_rgba(220,38,38,0.65)]"
-                title="이번 라운드 선 플레이어"
+                className="absolute -top-3 right-4 flex h-7 w-7 items-center justify-center rounded-full border-2 border-red-200/80 bg-gradient-to-br from-red-500 to-red-700 text-[10px] font-black text-white shadow-[0_4px_12px_rgba(220,38,38,0.65)]"
+                title={isEn ? "1st Player this round" : "이번 라운드 선 플레이어"}
               >
-                선
+                {isEn ? "1st" : "선"}
               </span>
             )}
 
@@ -946,23 +1198,25 @@ export function GameTable({
                     <div className="flex flex-wrap items-center gap-1">
                       {mySeat?.roundOrder !== null && mySeat && (
                         <span className="rounded bg-red-600/25 px-1.5 py-0.5 text-[10px] font-extrabold text-red-300">
-                          {mySeat.roundOrder}번째
+                          {isEn
+                            ? `#${mySeat.roundOrder}`
+                            : `${mySeat.roundOrder}번째`}
                         </span>
                       )}
                       <span className="truncate text-base font-black text-white">
                         {me.name}
                       </span>
                       <span className="rounded bg-white/15 px-1 py-0.5 text-[9px] font-bold text-white">
-                        나
+                        {isEn ? "YOU" : "나"}
                       </span>
                       {me.eliminated && (
                         <span className="rounded bg-red-950 px-1.5 py-0.5 text-[10px] font-bold text-red-300">
-                          탈락
+                          {isEn ? "OUT" : "탈락"}
                         </span>
                       )}
                       {!me.eliminated && me.folded && (
                         <span className="rounded bg-zinc-800 px-1.5 py-0.5 text-[10px] font-bold text-zinc-300">
-                          포기
+                          {isEn ? "FOLD" : "포기"}
                         </span>
                       )}
                       {!me.eliminated &&
@@ -978,13 +1232,13 @@ export function GameTable({
                     <div className="mt-1 flex flex-wrap items-center gap-1.5 text-xs">
                       <span className="inline-flex items-center gap-1 rounded-lg border border-amber-400/30 bg-amber-400/10 px-2 py-0.5 font-bold text-amber-300">
                         <DevilsChipIcon className="h-3.5 w-3.5" />
-                        {me.chips}칩
+                        {isEn ? `${me.chips}` : `${me.chips}칩`}
                       </span>
                       {!me.eliminated && myCards.length > 0 && (
                         <span
                           className={`rounded-lg border px-2 py-0.5 font-bold transition ${
                             !isPeekingMySecret
-                              ? "border-white/15 bg-black/50 text-zinc-400"
+                              ? "border-white/15 bg-black/50 text-zinc-300"
                               : myIsBust
                                 ? "border-red-500/60 bg-red-600/25 text-red-200"
                                 : "border-white/20 bg-white/10 text-white"
@@ -992,11 +1246,15 @@ export function GameTable({
                         >
                           {isPeekingMySecret ? (
                             <>
-                              합 {mySum}/{room.limitNumber}
-                              {myIsBust ? " 버스트" : ""}
+                              {isEn ? "Sum" : "합"} {mySum}/{room.limitNumber}
+                              {myIsBust ? (isEn ? " BUST" : " 버스트") : ""}
                             </>
                           ) : (
-                            <>합 ?/{room.limitNumber}</>
+                            <>
+                              {isEn ? "Open" : "공개"}{" "}
+                              {myPublicCards.length > 0 ? myPublicSum : "-"}/
+                              {room.limitNumber}
+                            </>
                           )}
                         </span>
                       )}
@@ -1007,7 +1265,7 @@ export function GameTable({
                 {/* 5가지 이모지 퀵 소통 바 */}
                 <div className="flex items-center gap-1.5">
                   <span className="text-[10px] font-semibold text-zinc-500">
-                    표현
+                    {isEn ? "React" : "표현"}
                   </span>
                   <ReactionBar onSelect={onSendReaction} compact />
                 </div>
@@ -1040,7 +1298,7 @@ export function GameTable({
                           room.phase === "REVEAL_SELECT" &&
                           me.selectedRevealIndex === idx;
                         const isPubliclyRevealed =
-                          shouldRevealShowdownCards ||
+                          isMyHandPubliclyRevealed ||
                           card.id === me.revealedCardId;
 
                         return (
@@ -1053,14 +1311,22 @@ export function GameTable({
                             selected={isSelectedReveal || isLockedReveal}
                             badge={
                               card.id === me.revealedCardId
-                                ? "공개됨"
+                                ? isEn
+                                  ? "Open"
+                                  : "공개됨"
                                 : isLockedReveal
-                                  ? "예약됨"
+                                  ? isEn
+                                    ? "Locked"
+                                    : "예약됨"
                                   : isSelectedReveal
-                                    ? "선택됨"
-                                    : shouldRevealShowdownCards
+                                    ? isEn
+                                      ? "Picked"
+                                      : "선택됨"
+                                    : isMyHandPubliclyRevealed
                                       ? undefined
-                                      : "비공개"
+                                      : isEn
+                                        ? "Hidden"
+                                        : "비공개"
                             }
                             badgeTone={
                               card.id === me.revealedCardId
@@ -1086,7 +1352,7 @@ export function GameTable({
                         <PlayingCard
                           key={card.id}
                           card={card}
-                          badge="추가"
+                          badge={isEn ? "Hit" : "추가"}
                           badgeTone="red"
                         />
                       ))}
@@ -1094,13 +1360,17 @@ export function GameTable({
 
                     {hoverPeekEnabled && me.initialHand.length > 0 && (
                       <p className="text-[10px] text-zinc-400">
-                        패 영역에 마우스를 올려 비공개 카드와 합계를 몰래 확인
+                        {isEn
+                          ? "Hover over your hand to peek at hidden cards & total"
+                          : "패 영역에 마우스를 올려 비공개 카드와 합계를 몰래 확인"}
                       </p>
                     )}
                   </div>
                 ) : (
                   <div className="rounded-xl border border-white/10 bg-black/40 py-6 text-center text-xs text-zinc-400">
-                    칩을 모두 잃어 관전 중입니다.
+                    {isEn
+                      ? "You ran out of chips and are spectating."
+                      : "칩을 모두 잃어 관전 중입니다."}
                   </div>
                 )}
               </div>
@@ -1113,7 +1383,17 @@ export function GameTable({
                     {me.selectedRevealIndex === null ? (
                       <>
                         <p className="text-xs text-zinc-200">
-                          공개할 카드 <strong>1장</strong>을 클릭한 뒤 확정하세요.
+                          {isEn ? (
+                            <>
+                              Click <strong>1 card</strong> to reveal, then
+                              confirm.
+                            </>
+                          ) : (
+                            <>
+                              공개할 카드 <strong>1장</strong>을 클릭한 뒤
+                              확정하세요.
+                            </>
+                          )}
                         </p>
                         <button
                           type="button"
@@ -1129,12 +1409,16 @@ export function GameTable({
                           }}
                           className="w-full rounded-xl bg-red-600 py-2.5 text-sm font-extrabold text-white shadow hover:bg-red-500 disabled:cursor-not-allowed disabled:opacity-40"
                         >
-                          선택한 카드 공개 확정
+                          {isEn
+                            ? "Confirm Reveal Card"
+                            : "선택한 카드 공개 확정"}
                         </button>
                       </>
                     ) : (
                       <p className="py-2 text-center text-xs font-medium text-zinc-300">
-                        선택 완료! 다른 플레이어 선택 대기 중...
+                        {isEn
+                          ? "Locked in! Waiting for other players..."
+                          : "선택 완료! 다른 플레이어 선택 대기 중..."}
                       </p>
                     )}
                   </div>
@@ -1147,16 +1431,28 @@ export function GameTable({
                       <div className="space-y-2">
                         <div className="flex items-center justify-between text-[11px] text-zinc-300">
                           <span>
-                            내 베팅 <strong className="text-white">{me.phaseBet}</strong> / 기준{" "}
-                            <strong className="text-white">{room.currentBet}</strong>
+                            {isEn ? "My Bet " : "내 베팅 "}
+                            <strong className="text-white">
+                              {me.phaseBet}
+                            </strong>{" "}
+                            / {isEn ? "Current " : "기준 "}
+                            <strong className="text-white">
+                              {room.currentBet}
+                            </strong>
                           </span>
                           <span>
-                            최대 <strong className="text-red-400">{maxPhaseBet}칩</strong>
+                            {isEn ? "Max " : "최대 "}
+                            <strong className="text-red-400">
+                              {isEn ? `${maxPhaseBet}` : `${maxPhaseBet}칩`}
+                            </strong>
                           </span>
                         </div>
 
                         {canRaise && (
                           <div className="flex items-center gap-2 rounded-lg border border-red-500/30 bg-red-950/30 px-2.5 py-1.5">
+                            <span className="shrink-0 text-[11px] font-bold text-red-200">
+                              {isEn ? "Raise" : "레이즈"}
+                            </span>
                             <input
                               type="range"
                               min={minRaiseTo}
@@ -1167,16 +1463,47 @@ export function GameTable({
                               }
                               className="min-w-0 flex-1 accent-red-500"
                             />
-                            <input
-                              type="number"
-                              min={minRaiseTo}
-                              max={maxPhaseBet}
-                              value={effectiveRaiseTo}
-                              onChange={(e) =>
-                                setRaiseInput(Number(e.target.value))
-                              }
-                              className="w-12 rounded border border-white/15 bg-black/60 py-0.5 text-center font-mono text-xs font-bold text-white"
-                            />
+                            <div className="flex shrink-0 items-center gap-1">
+                              <input
+                                type="number"
+                                min={minRaiseTo}
+                                max={maxPhaseBet}
+                                value={effectiveRaiseTo}
+                                onChange={(e) =>
+                                  setRaiseInput(Number(e.target.value))
+                                }
+                                className="w-12 rounded border border-white/15 bg-black/60 py-0.5 text-center font-mono text-xs font-bold text-white"
+                              />
+                              <span className="text-[11px] text-zinc-400">
+                                {isEn ? "c" : "칩"}
+                              </span>
+                            </div>
+                          </div>
+                        )}
+
+                        <div
+                          className={`grid gap-1.5 ${
+                            canRaise ? "grid-cols-3" : "grid-cols-2"
+                          }`}
+                        >
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => {
+                              setRaiseInput(null);
+                              onAction({ type: "BET_CALL" });
+                            }}
+                            className="whitespace-nowrap rounded-xl bg-zinc-100 px-1.5 py-2 text-xs font-extrabold text-zinc-950 hover:bg-white disabled:opacity-50"
+                          >
+                            {toCall === 0
+                              ? isEn
+                                ? "Check (0)"
+                                : "체크 (0칩)"
+                              : isEn
+                                ? `Call (+${toCall})`
+                                : `콜 (+${toCall}칩)`}
+                          </button>
+                          {canRaise && (
                             <button
                               type="button"
                               disabled={busy}
@@ -1187,25 +1514,13 @@ export function GameTable({
                                 });
                                 setRaiseInput(null);
                               }}
-                              className="shrink-0 rounded-lg bg-red-600 px-2.5 py-1.5 text-xs font-extrabold text-white hover:bg-red-500 disabled:opacity-50"
+                              className="whitespace-nowrap rounded-xl bg-red-600 px-1.5 py-2 text-xs font-extrabold text-white shadow hover:bg-red-500 disabled:opacity-50"
                             >
-                              레이즈 (+{raiseCost})
+                              {isEn
+                                ? `Raise (+${raiseCost})`
+                                : `레이즈 (+${raiseCost})`}
                             </button>
-                          </div>
-                        )}
-
-                        <div className="grid grid-cols-2 gap-2">
-                          <button
-                            type="button"
-                            disabled={busy}
-                            onClick={() => {
-                              setRaiseInput(null);
-                              onAction({ type: "BET_CALL" });
-                            }}
-                            className="rounded-xl bg-zinc-100 py-2 text-xs font-extrabold text-zinc-950 hover:bg-white disabled:opacity-50"
-                          >
-                            {toCall === 0 ? "체크 (0칩)" : `콜 (+${toCall}칩)`}
-                          </button>
+                          )}
                           <button
                             type="button"
                             disabled={busy}
@@ -1213,15 +1528,25 @@ export function GameTable({
                               setRaiseInput(null);
                               onAction({ type: "BET_FOLD" });
                             }}
-                            className="rounded-xl border border-red-500/40 bg-black/60 py-2 text-xs font-bold text-red-300 hover:bg-red-950/60 disabled:opacity-50"
+                            className="whitespace-nowrap rounded-xl border border-red-500/40 bg-black/60 px-1.5 py-2 text-xs font-bold text-red-300 hover:bg-red-950/60 disabled:opacity-50"
                           >
-                            포기
+                            {isEn ? "Fold" : "포기"}
                           </button>
                         </div>
                       </div>
                     ) : (
                       <p className="py-3 text-center text-xs text-zinc-300">
-                        <strong>{turnPlayerName}</strong>님의 베팅을 기다리는 중...
+                        {isEn ? (
+                          <>
+                            Waiting for <strong>{turnPlayerName}</strong> to
+                            bet...
+                          </>
+                        ) : (
+                          <>
+                            <strong>{turnPlayerName}</strong>님의 베팅을
+                            기다리는 중...
+                          </>
+                        )}
                       </p>
                     )}
                   </div>
@@ -1233,11 +1558,22 @@ export function GameTable({
                     {isMyTurn ? (
                       <div className="space-y-2">
                         <p className="text-center text-xs text-zinc-300">
-                          추가 공개 카드 선택 (현재{" "}
+                          {isEn ? "Extra card (" : "추가 공개 카드 선택 ("}
+                          {isPeekingMySecret
+                            ? isEn
+                              ? "Sum "
+                              : "전체 합 "
+                            : isEn
+                              ? "Open "
+                              : "공개 합 "}
                           <strong className="text-white">
-                            {isPeekingMySecret ? mySum : "?"}
+                            {isPeekingMySecret
+                              ? mySum
+                              : myPublicCards.length > 0
+                                ? myPublicSum
+                                : "-"}
                           </strong>{" "}
-                          / 한계{" "}
+                          / {isEn ? "Limit " : "한계 "}
                           <strong className="text-red-400">
                             {room.limitNumber}
                           </strong>
@@ -1250,7 +1586,7 @@ export function GameTable({
                             onClick={() => onAction({ type: "HIT" })}
                             className="rounded-xl bg-red-600 py-2.5 text-sm font-extrabold text-white shadow-[0_4px_14px_rgba(220,38,38,0.4)] hover:bg-red-500 disabled:opacity-40"
                           >
-                            HIT (+1장)
+                            {isEn ? "HIT (+1)" : "HIT (+1장)"}
                           </button>
                           <button
                             type="button"
@@ -1265,8 +1601,12 @@ export function GameTable({
                     ) : (
                       <p className="py-3 text-center text-xs text-zinc-300">
                         {me.stayed
-                          ? `STAY 확정 · ${turnPlayerName ?? "상대"}님 대기 중...`
-                          : `${turnPlayerName ?? "상대"}님의 Hit / Stay 대기 중...`}
+                          ? isEn
+                            ? `STAY locked · Waiting for ${turnPlayerName ?? "others"}...`
+                            : `STAY 확정 · ${turnPlayerName ?? "상대"}님 대기 중...`
+                          : isEn
+                            ? `Waiting for ${turnPlayerName ?? "others"} (Hit / Stay)...`
+                            : `${turnPlayerName ?? "상대"}님의 Hit / Stay 대기 중...`}
                       </p>
                     )}
                   </div>
@@ -1278,13 +1618,58 @@ export function GameTable({
                   room.phase === "ROUND_RESULT" ||
                   room.phase === "GAME_OVER") && (
                   <div className="rounded-xl border border-white/10 bg-black/45 p-3 text-center text-xs text-zinc-400">
-                    {room.phase === "ROUND_RESULT"
-                      ? "중앙 결과 패널을 확인해 주세요."
-                      : room.phase === "GAME_OVER"
-                        ? "게임이 종료되었습니다."
-                        : me.eliminated
-                          ? "관전 모드로 진행 상황을 보고 있습니다."
-                          : "이번 라운드를 포기하고 다음 라운드를 대기 중입니다."}
+                    {room.phase === "ROUND_RESULT" ? (
+                      amIFoldWinner ? (
+                        isFoldWinnerRevealed ? (
+                          <span className="font-semibold text-amber-200">
+                            {isEn
+                              ? "Your winning hand has been revealed."
+                              : "승리 패를 모두에게 공개했습니다."}
+                          </span>
+                        ) : (
+                          <div className="flex flex-col items-center gap-2">
+                            <span className="text-[11px] text-zinc-300">
+                              {isEn
+                                ? "Fold victory! Reveal your hand if you'd like."
+                                : "전원 포기 승리! 원하면 내 패를 공개할 수 있습니다."}
+                            </span>
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() =>
+                                onAction({
+                                  type: "REVEAL_FOLD_WIN_HAND",
+                                  expectedRound: room.round,
+                                })
+                              }
+                              className="w-full rounded-xl bg-amber-400 py-2 text-xs font-extrabold text-amber-950 shadow hover:bg-amber-300 disabled:opacity-50"
+                            >
+                              {isEn ? "Show My Hand" : "내 패 공개하기"}
+                            </button>
+                          </div>
+                        )
+                      ) : isEn ? (
+                        "Check the round result panel."
+                      ) : (
+                        "중앙 결과 패널을 확인해 주세요."
+                      )
+                    ) : room.phase === "GAME_OVER" ? (
+                      isEn ? (
+                        "The game has ended."
+                      ) : (
+                        "게임이 종료되었습니다."
+                      )
+                    ) : me.eliminated ? (
+                      isEn ? (
+                        "Spectating the remaining players."
+                      ) : (
+                        "관전 모드로 진행 상황을 보고 있습니다."
+                      )
+                    ) : isEn ? (
+                      "You folded. Waiting for the next round."
+                    ) : (
+                      "이번 라운드를 포기하고 다음 라운드를 대기 중입니다."
+                    )}
                   </div>
                 )}
               </div>
@@ -1296,7 +1681,7 @@ export function GameTable({
       {/* === 하단 플레이 로그 (한 화면 아래 영역, 필요 시 스크롤 확인) === */}
       <section className="mt-2 rounded-2xl border border-white/10 bg-black/50 px-4 py-3">
         <p className="text-xs font-bold uppercase tracking-wider text-zinc-400">
-          플레이 로그 ({room.logs.length})
+          {isEn ? `Play Log (${room.logs.length})` : `플레이 로그 (${room.logs.length})`}
         </p>
         <div className="mt-2 max-h-40 space-y-1 overflow-y-auto pr-1 text-xs text-zinc-300">
           {[...room.logs].reverse().map((log) => (
@@ -1304,7 +1689,7 @@ export function GameTable({
               <span className="mr-2 font-mono text-[10px] text-red-400/75">
                 R{log.round}
               </span>
-              {log.message}
+              {localizeGameLog(log.message, locale)}
             </p>
           ))}
         </div>

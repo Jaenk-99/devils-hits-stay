@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { useLocale } from "@/lib/i18n";
 import type { Card } from "@/types/game";
 
 interface PlayingCardProps {
@@ -41,6 +42,7 @@ export function PlayingCard({
   size,
   onClick,
 }: PlayingCardProps) {
+  const { isEn } = useLocale();
   const [hovered, setHovered] = useState(false);
 
   const resolvedSize = size ?? (compact ? "compact" : "default");
@@ -128,7 +130,7 @@ export function PlayingCard({
               D·H·S
             </span>
             <span className="mt-1 text-[9px] font-semibold text-zinc-400">
-              살짝 보기
+              {isEn ? "PEEK" : "살짝 보기"}
             </span>
           </div>
 

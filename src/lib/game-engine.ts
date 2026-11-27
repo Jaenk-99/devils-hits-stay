@@ -100,6 +100,7 @@ export function normalizeRoomState(raw: RoomState): RoomState {
         winnerIds: Array.isArray(raw.roundSummary.winnerIds)
           ? raw.roundSummary.winnerIds
           : [],
+        foldWinnerRevealed: Boolean(raw.roundSummary.foldWinnerRevealed),
         results: Array.isArray(raw.roundSummary.results)
           ? raw.roundSummary.results.map((r) => ({
               ...r,
@@ -534,6 +535,7 @@ function finalizePayoutAndRoundResult(
     pot: room.pot,
     winReason,
     winnerIds: sortedWinners,
+    foldWinnerRevealed: false,
     results,
   };
   room.phase = "ROUND_RESULT";
@@ -857,12 +859,75 @@ export function applyGameAction(
       return room;
     }
 
+    case "REVEAL_FOLD_WIN_HAND": {
+      if (room.phase !== "ROUND_RESULT" || !room.roundSummary) {
+        throw new Error("라운드 결과 확인 단계에서만 패를 공개할 수 있습니다.");
+      }
+      if (
+        typeof action.expectedRound === "number" &&
+        room.round !== action.expectedRound
+      ) {
+        throw new Error("이미 다음 라운드로 진행되었습니다.");
+      }
+      if (room.roundSummary.winReason !== "FOLD_WIN") {
+        throw new Error("전원 포기 승리 시에만 패 공개를 선택할 수 있습니다.");
+      }
+      if (!room.roundSummary.winnerIds.includes(actorId)) {
+        throw new Error("해당 라운드의 승리 플레이어만 패를 공개할 수 있습니다.");
+      }
+      if (room.roundSummary.foldWinnerRevealed) {
+        return room;
+      }
+
+      const winner = room.players[actorId];
+      if (!winner) {
+        throw new Error("플레이어 정보를 찾을 수 없습니다.");
+      }
+
+      const fullCards = getPlayerCards(winner);
+      const fullSum = getCardSum(fullCards);
+      const limit = room.roundSummary.limitNumber;
+      const isBust = fullSum > limit;
+
+      room.roundSummary = {
+        ...room.roundSummary,
+        foldWinnerRevealed: true,
+        results: room.roundSummary.results.map((res) =>
+          res.playerId === actorId
+            ? {
+                ...res,
+                cards: fullCards,
+                sum: fullSum,
+                cardCount: fullCards.length,
+                isBust,
+              }
+            : res
+        ),
+      };
+
+      const cardList = fullCards.map((c) => `[${c.value}]`).join(" ");
+      appendLog(
+        room,
+        `${winner.name}님이 승리 패를 공개했습니다! (${cardList} · 합 ${fullSum}${isBust ? ", 버스트" : ""})`,
+        now
+      );
+
+      room.updatedAt = now;
+      return room;
+    }
+
     case "NEXT_ROUND": {
       if (room.phase !== "ROUND_RESULT") {
         throw new Error("라운드 결과 확인 단계에서만 다음으로 진행할 수 있습니다.");
       }
-      if (room.hostId !== actorId) {
-        throw new Error("방장만 다음 라운드를 시작할 수 있습니다.");
+      if (!room.players[actorId]) {
+        throw new Error("방에 참여 중인 플레이어만 진행할 수 있습니다.");
+      }
+      if (
+        typeof action.expectedRound === "number" &&
+        room.round !== action.expectedRound
+      ) {
+        throw new Error("이미 다음 라운드로 진행되었습니다.");
       }
 
       const aliveIds = getAlivePlayerIds(room);

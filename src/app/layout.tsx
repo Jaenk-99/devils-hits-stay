@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { AnalyticsProvider } from "@/components/AnalyticsProvider";
+import { LocaleSync } from "@/lib/i18n";
 import "./globals.css";
 
 const SITE_URL = "https://devils-hits-stay.web.app";
@@ -146,6 +147,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
           dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}
         />
         <AnalyticsProvider />
+        <LocaleSync />
         {children}
       </body>
     </html>

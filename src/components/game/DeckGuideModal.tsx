@@ -1,6 +1,7 @@
 "use client";
 
 import { GameRulesContent } from "@/components/game/GameRulesContent";
+import { useLocale } from "@/lib/i18n";
 import type { CardValue } from "@/types/game";
 
 interface DeckGuideModalProps {
@@ -14,6 +15,8 @@ export function DeckGuideModal({
   onClose,
   visibleCardCounts,
 }: DeckGuideModalProps) {
+  const { isEn } = useLocale();
+
   if (!open) return null;
 
   return (
@@ -28,10 +31,14 @@ export function DeckGuideModal({
         <div className="mb-5 flex items-center justify-between border-b border-white/10 pb-4">
           <div>
             <h2 className="text-xl font-extrabold text-white">
-              Devil&apos;s Hits Stay 게임 도움말
+              {isEn
+                ? "Devil's Hits Stay — Rules & Deck"
+                : "Devil's Hits Stay 게임 도움말"}
             </h2>
             <p className="mt-1 text-xs text-zinc-400">
-              게임 규칙, 라운드 흐름 및 35장 카드 구성표
+              {isEn
+                ? "Game rules, round flow, and 35-card deck breakdown"
+                : "게임 규칙, 라운드 흐름 및 35장 카드 구성표"}
             </p>
           </div>
           <button
@@ -39,7 +46,7 @@ export function DeckGuideModal({
             onClick={onClose}
             className="rounded-xl border border-white/15 px-3.5 py-1.5 text-xs font-semibold text-zinc-200 hover:bg-white/10"
           >
-            닫기
+            {isEn ? "Close" : "닫기"}
           </button>
         </div>
 

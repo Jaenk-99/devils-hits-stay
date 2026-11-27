@@ -1,7 +1,9 @@
 "use client";
 
 import { useState } from "react";
+import { LanguageToggle } from "@/components/LanguageToggle";
 import { ReactionBar, ReactionBubble } from "@/components/game/ReactionUI";
+import { useLocale } from "@/lib/i18n";
 import type { ConnectionMode } from "@/lib/room-service";
 import type { ReactionKey, RoomState } from "@/types/game";
 
@@ -30,6 +32,7 @@ export function LobbyWaiting({
   onLeaveRoom,
   onOpenRules,
 }: LobbyWaitingProps) {
+  const { isEn } = useLocale();
   const [copiedType, setCopiedType] = useState<"code" | "link" | null>(null);
   const [customChips, setCustomChips] = useState(
     String(room.config.startingChips)
@@ -74,12 +77,17 @@ export function LobbyWaiting({
           </span>
           <div>
             <h1 className="text-xl font-black text-white">
-              Devil&apos;s <span className="text-red-500">Hits Stay</span> 대기실
+              Devil&apos;s <span className="text-red-500">Hits Stay</span>{" "}
+              {isEn ? "Lobby" : "대기실"}
             </h1>
             <p className="text-xs text-zinc-400">
               {connectionMode === "firebase"
-                ? "Firebase 실시간 동기화 연결됨"
-                : "로컬 멀티탭 테스트 모드 (같은 브라우저의 새 탭에서 방 코드로 입장 가능)"}
+                ? isEn
+                  ? "Connected to Firebase real-time sync"
+                  : "Firebase 실시간 동기화 연결됨"
+                : isEn
+                  ? "Local multi-tab test mode (join with room code in another tab)"
+                  : "로컬 멀티탭 테스트 모드 (같은 브라우저의 새 탭에서 방 코드로 입장 가능)"}
             </p>
           </div>
         </div>
@@ -90,15 +98,16 @@ export function LobbyWaiting({
             onClick={onOpenRules}
             className="rounded-xl border border-red-500/30 bg-red-600/15 px-3.5 py-2 text-xs font-semibold text-red-200 hover:bg-red-600/25"
           >
-            도움말 · 룰
+            {isEn ? "Help · Rules" : "도움말 · 룰"}
           </button>
+          <LanguageToggle />
           <button
             type="button"
             onClick={onLeaveRoom}
             disabled={busy}
             className="rounded-xl border border-white/15 bg-black/50 px-3.5 py-2 text-xs font-semibold text-zinc-200 hover:bg-white/10 disabled:opacity-50"
           >
-            방 나가기
+            {isEn ? "Leave" : "방 나가기"}
           </button>
         </div>
       </div>
@@ -114,8 +123,9 @@ export function LobbyWaiting({
               {room.code}
             </p>
             <p className="mt-2 text-xs text-zinc-300">
-              친구에게 방 코드나 초대 링크를 공유하면 바로 함께 플레이할 수
-              있습니다. (2~{room.config.maxPlayers}명)
+              {isEn
+                ? `Share the room code or invite link with friends to play together. (2–${room.config.maxPlayers} players)`
+                : `친구에게 방 코드나 초대 링크를 공유하면 바로 함께 플레이할 수 있습니다. (2~${room.config.maxPlayers}명)`}
             </p>
           </div>
           <div className="flex flex-wrap gap-2">
@@ -124,14 +134,26 @@ export function LobbyWaiting({
               onClick={() => void copyText(room.code, "code")}
               className="rounded-xl border border-white/15 bg-white/10 px-4 py-2.5 text-sm font-semibold text-white hover:bg-white/15"
             >
-              {copiedType === "code" ? "코드 복사됨!" : "코드 복사"}
+              {copiedType === "code"
+                ? isEn
+                  ? "Code Copied!"
+                  : "코드 복사됨!"
+                : isEn
+                  ? "Copy Code"
+                  : "코드 복사"}
             </button>
             <button
               type="button"
               onClick={handleCopyLink}
               className="rounded-xl bg-red-600 px-4 py-2.5 text-sm font-bold text-white shadow hover:bg-red-500"
             >
-              {copiedType === "link" ? "초대 링크 복사됨!" : "초대 링크 복사"}
+              {copiedType === "link"
+                ? isEn
+                  ? "Invite Link Copied!"
+                  : "초대 링크 복사됨!"
+                : isEn
+                  ? "Copy Invite Link"
+                  : "초대 링크 복사"}
             </button>
           </div>
         </div>
@@ -142,10 +164,14 @@ export function LobbyWaiting({
         <div className="rounded-3xl border border-white/10 bg-zinc-950/70 p-6 lg:col-span-3">
           <div className="flex items-center justify-between">
             <h2 className="text-base font-bold text-white">
-              참가자 ({players.length} / {room.config.maxPlayers})
+              {isEn
+                ? `Players (${players.length} / ${room.config.maxPlayers})`
+                : `참가자 (${players.length} / ${room.config.maxPlayers})`}
             </h2>
             <span className="text-xs text-zinc-400">
-              게임 시작 시 순서는 무작위 배정
+              {isEn
+                ? "Seat order randomized on start"
+                : "게임 시작 시 순서는 무작위 배정"}
             </span>
           </div>
 
@@ -173,12 +199,12 @@ export function LobbyWaiting({
                         </span>
                         {isMe && (
                           <span className="rounded-full bg-red-600 px-2 py-0.5 text-[10px] font-bold text-white">
-                            나
+                            {isEn ? "You" : "나"}
                           </span>
                         )}
                         {isRoomHost && (
                           <span className="rounded-full bg-zinc-100 px-2 py-0.5 text-[10px] font-bold text-zinc-950">
-                            방장
+                            {isEn ? "Host" : "방장"}
                           </span>
                         )}
                         <ReactionBubble
@@ -190,13 +216,23 @@ export function LobbyWaiting({
                   </div>
                   <div className="flex items-center gap-3 text-xs">
                     <span className="font-mono text-zinc-300">
-                      {room.config.startingChips} 칩
+                      {isEn
+                        ? `${room.config.startingChips} chips`
+                        : `${room.config.startingChips} 칩`}
                     </span>
                     <span
                       className={`h-2.5 w-2.5 rounded-full ${
                         player.connected ? "bg-red-500" : "bg-zinc-600"
                       }`}
-                      title={player.connected ? "접속 중" : "오프라인"}
+                      title={
+                        player.connected
+                          ? isEn
+                            ? "Online"
+                            : "접속 중"
+                          : isEn
+                            ? "Offline"
+                            : "오프라인"
+                      }
                     />
                   </div>
                 </div>
@@ -210,14 +246,16 @@ export function LobbyWaiting({
                 key={`empty-${idx}`}
                 className="flex items-center justify-center rounded-2xl border border-dashed border-white/10 py-3 text-xs text-zinc-500"
               >
-                빈 좌석 (참가자 대기 중)
+                {isEn
+                  ? "Empty Seat (Waiting for player)"
+                  : "빈 좌석 (참가자 대기 중)"}
               </div>
             ))}
           </div>
 
           <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-white/10 pt-4">
             <span className="text-xs font-semibold text-zinc-400">
-              이모지 소통
+              {isEn ? "Reactions" : "이모지 소통"}
             </span>
             <ReactionBar onSelect={onSendReaction} />
           </div>
@@ -226,14 +264,18 @@ export function LobbyWaiting({
         {/* 게임 설정 & 시작 */}
         <div className="flex flex-col justify-between rounded-3xl border border-white/10 bg-zinc-950/70 p-6 lg:col-span-2">
           <div>
-            <h2 className="text-base font-bold text-white">게임 설정</h2>
+            <h2 className="text-base font-bold text-white">
+              {isEn ? "Game Settings" : "게임 설정"}
+            </h2>
             <div className="mt-4 space-y-4 text-sm">
               <div>
                 <p className="text-xs font-semibold text-zinc-300">
-                  플레이어당 시작 칩
+                  {isEn ? "Starting Chips per Player" : "플레이어당 시작 칩"}
                 </p>
                 <p className="mt-1 text-2xl font-extrabold text-amber-300">
-                  {room.config.startingChips} 칩
+                  {isEn
+                    ? `${room.config.startingChips} Chips`
+                    : `${room.config.startingChips} 칩`}
                 </p>
                 {isHost && (
                   <div className="mt-3 space-y-2">
@@ -250,7 +292,7 @@ export function LobbyWaiting({
                               : "border border-white/15 bg-white/5 text-zinc-200 hover:bg-white/10"
                           }`}
                         >
-                          {preset}칩
+                          {isEn ? `${preset}` : `${preset}칩`}
                         </button>
                       ))}
                     </div>
@@ -269,7 +311,7 @@ export function LobbyWaiting({
                         onClick={() => handleApplyChips(Number(customChips))}
                         className="shrink-0 rounded-xl border border-white/15 bg-white/10 px-3 py-1.5 text-xs font-semibold text-white hover:bg-white/15"
                       >
-                        적용
+                        {isEn ? "Apply" : "적용"}
                       </button>
                     </div>
                   </div>
@@ -277,10 +319,21 @@ export function LobbyWaiting({
               </div>
 
               <div className="space-y-1.5 rounded-2xl border border-white/10 bg-black/50 p-3.5 text-xs text-zinc-300">
-                <p>• 기본 베팅: 1칩 (10라운드마다 +1 증가)</p>
-                <p>• 한계 숫자: 매 라운드 5~12 (8면 주사위)</p>
-                <p>• 카드 덱: 총 35장 (매 라운드 재셔플)</p>
-                <p>• 승리 조건: 최후의 1인이 남을 때까지 진행</p>
+                {isEn ? (
+                  <>
+                    <p>• Ante: 1 chip (+1 every 10 rounds)</p>
+                    <p>• Limit Number: 5–12 each round (d8 die)</p>
+                    <p>• Deck: 35 cards (reshuffled every round)</p>
+                    <p>• Goal: Last surviving player wins</p>
+                  </>
+                ) : (
+                  <>
+                    <p>• 기본 베팅: 1칩 (10라운드마다 +1 증가)</p>
+                    <p>• 한계 숫자: 매 라운드 5~12 (8면 주사위)</p>
+                    <p>• 카드 덱: 총 35장 (매 라운드 재셔플)</p>
+                    <p>• 승리 조건: 최후의 1인이 남을 때까지 진행</p>
+                  </>
+                )}
               </div>
             </div>
           </div>
@@ -294,12 +347,18 @@ export function LobbyWaiting({
                 className="w-full rounded-2xl bg-gradient-to-r from-red-600 to-rose-600 py-3.5 text-base font-extrabold text-white shadow-[0_8px_24px_rgba(220,38,38,0.4)] transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-40"
               >
                 {players.length < room.config.minPlayers
-                  ? `최소 ${room.config.minPlayers}명 필요 (${players.length}/${room.config.minPlayers})`
-                  : "게임 시작하기"}
+                  ? isEn
+                    ? `Need at least ${room.config.minPlayers} players (${players.length}/${room.config.minPlayers})`
+                    : `최소 ${room.config.minPlayers}명 필요 (${players.length}/${room.config.minPlayers})`
+                  : isEn
+                    ? "Start Game"
+                    : "게임 시작하기"}
               </button>
             ) : (
               <div className="rounded-2xl border border-white/10 bg-black/45 py-3.5 text-center text-sm font-medium text-zinc-300">
-                방장이 게임을 시작할 때까지 대기 중...
+                {isEn
+                  ? "Waiting for host to start the game..."
+                  : "방장이 게임을 시작할 때까지 대기 중..."}
               </div>
             )}
           </div>
