@@ -104,6 +104,10 @@ const EXACT_ERROR_EN: Record<string, string> = {
     "Starting chips can only be changed in the lobby.",
   "방장만 시작 칩을 변경할 수 있습니다.":
     "Only the host can change starting chips.",
+  "대기실에서만 방 공개 설정을 변경할 수 있습니다.":
+    "Room visibility can only be changed in the lobby.",
+  "방장만 방 공개 설정을 변경할 수 있습니다.":
+    "Only the host can change room visibility.",
   "요청 처리에 실패했습니다.": "Failed to process the request.",
   "대기실 상태에서만 게임을 시작할 수 있습니다.":
     "The game can only be started from the lobby.",
@@ -192,6 +196,37 @@ export function localizeGameLog(message: string, locale: Locale): string {
 
   m = message.match(/^(.+)님이 대기실에서 나갔습니다\.$/);
   if (m) return `${m[1]} left the lobby.`;
+
+  m = message.match(/^(.+)님이 연결이 끊어져 대기실에서 퇴장했습니다\.$/);
+  if (m) return `${m[1]} disconnected and left the lobby.`;
+
+  m = message.match(
+    /^(.+)님이 연결이 끊겨 1장 공개 카드를 자동 선택했습니다\.$/
+  );
+  if (m) return `${m[1]} disconnected — auto-selected 1 card to reveal.`;
+
+  m = message.match(/^(.+)님이 연결이 끊겨 자동 포기 처리되었습니다\.$/);
+  if (m) return `${m[1]} disconnected — auto-folded.`;
+
+  m = message.match(/^(.+)님이 연결이 끊겨 자동 Stay 처리되었습니다\.$/);
+  if (m) return `${m[1]} disconnected — auto-stayed.`;
+
+  m = message.match(/^(.+)님이 30초 이상 미복귀하여 기권 탈락했습니다\.$/);
+  if (m) return `${m[1]} forfeited after being offline for 30s.`;
+
+  m = message.match(
+    /^시간 초과로 (.+)님의 1장 공개 카드가 자동 선택되었습니다\.$/
+  );
+  if (m) return `Time's up — ${m[1]}'s reveal card was auto-selected.`;
+
+  m = message.match(/^시간 초과로 (.+)님이 자동 체크\(0칩\) 처리되었습니다\.$/);
+  if (m) return `Time's up — ${m[1]} auto-checked (0).`;
+
+  m = message.match(/^시간 초과로 (.+)님이 자동 포기 처리되었습니다\.$/);
+  if (m) return `Time's up — ${m[1]} auto-folded.`;
+
+  m = message.match(/^시간 초과로 (.+)님이 자동 Stay 처리되었습니다\.$/);
+  if (m) return `Time's up — ${m[1]} auto-stayed.`;
 
   m = message.match(/^플레이어 순서가 결정되었습니다: (.+)$/);
   if (m) return `Seat order set: ${m[1]}`;

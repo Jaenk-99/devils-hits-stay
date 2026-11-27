@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useRouter } from "next/navigation";
 import { ContactModal } from "@/components/ContactModal";
 import { LanguageToggle } from "@/components/LanguageToggle";
@@ -18,7 +18,9 @@ import {
   getConnectionMode,
   joinRoom,
   normalizeRoomCode,
+  subscribePublicRooms,
 } from "@/lib/room-service";
+import type { PublicRoomSummary } from "@/types/game";
 
 const emptySubscribe = () => () => {};
 const CONTACT_EMAIL = process.env.NEXT_PUBLIC_CONTACT_EMAIL?.trim() ?? "";
@@ -26,6 +28,7 @@ const CONTACT_EMAIL = process.env.NEXT_PUBLIC_CONTACT_EMAIL?.trim() ?? "";
 export default function HomePage() {
   const router = useRouter();
   const { locale, isEn } = useLocale();
+  const nicknameInputRef = useRef<HTMLInputElement | null>(null);
   const savedName = useSyncExternalStore(
     emptySubscribe,
     getSavedPlayerName,
@@ -35,11 +38,24 @@ export default function HomePage() {
   const nickname = draftNickname ?? savedName;
   const connectionMode = getConnectionMode();
   const [startingChips, setStartingChips] = useState(30);
+  const [isPublicRoom, setIsPublicRoom] = useState(true);
+  const [roomTitle, setRoomTitle] = useState("");
   const [joinCode, setJoinCode] = useState("");
+  const [publicRooms, setPublicRooms] = useState<PublicRoomSummary[]>([]);
+  const [joiningCode, setJoiningCode] = useState<string | null>(null);
   const [rulesOpen, setRulesOpen] = useState(false);
   const [contactOpen, setContactOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    const unsubscribe = subscribePublicRooms((rooms) => {
+      setPublicRooms(rooms);
+    });
+    return () => {
+      unsubscribe();
+    };
+  }, []);
 
   const handleCreateRoom = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -47,6 +63,7 @@ export default function HomePage() {
     const trimmed = nickname.trim();
     if (!trimmed) {
       setError("닉네임을 먼저 입력해 주세요.");
+      nicknameInputRef.current?.focus();
       return;
     }
 
@@ -58,8 +75,13 @@ export default function HomePage() {
         hostId: playerId,
         hostName: trimmed,
         startingChips,
+        isPublic: isPublicRoom,
+        title: isPublicRoom ? roomTitle : "",
       });
-      trackAnalyticsEvent("room_create", { starting_chips: startingChips });
+      trackAnalyticsEvent("room_create", {
+        starting_chips: startingChips,
+        is_public: isPublicRoom,
+      });
       router.push(`/room?code=${room.code}`);
     } catch (err) {
       setError(
@@ -81,6 +103,7 @@ export default function HomePage() {
 
     if (!trimmed) {
       setError("닉네임을 먼저 입력해 주세요.");
+      nicknameInputRef.current?.focus();
       return;
     }
     if (!code) {
@@ -108,6 +131,44 @@ export default function HomePage() {
             : "방 입장에 실패했습니다."
       );
       setBusy(false);
+    }
+  };
+
+  const handleJoinPublicRoom = async (code: string) => {
+    setError(null);
+    const trimmed = nickname.trim();
+    if (!trimmed) {
+      setError("닉네임을 먼저 입력해 주세요.");
+      nicknameInputRef.current?.focus();
+      nicknameInputRef.current?.scrollIntoView({
+        behavior: "smooth",
+        block: "center",
+      });
+      return;
+    }
+
+    try {
+      setBusy(true);
+      setJoiningCode(code);
+      savePlayerName(trimmed);
+      const playerId = getOrCreatePlayerId();
+      await joinRoom({
+        code,
+        playerId,
+        playerName: trimmed,
+      });
+      trackAnalyticsEvent("room_join", { entry_method: "public_list" });
+      router.push(`/room?code=${code}`);
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : isEn
+            ? "Failed to join room."
+            : "방 입장에 실패했습니다."
+      );
+      setBusy(false);
+      setJoiningCode(null);
     }
   };
 
@@ -190,7 +251,7 @@ export default function HomePage() {
           </p>
         </div>
 
-        {/* 공통 닉네임 입력 */}
+        {/* 공통 닉네임 입력 + 방 생성 / 코드 입장 */}
         <div className="mx-auto mt-8 w-full max-w-3xl rounded-3xl border border-red-500/20 bg-zinc-950/75 p-5 shadow-2xl sm:p-6">
           <label
             htmlFor="nickname-input"
@@ -199,6 +260,7 @@ export default function HomePage() {
             {isEn ? "PLAYER NICKNAME" : "플레이어 닉네임"}
           </label>
           <input
+            ref={nicknameInputRef}
             id="nickname-input"
             type="text"
             maxLength={16}
@@ -230,9 +292,78 @@ export default function HomePage() {
                 </h2>
                 <p className="mt-1 text-xs text-zinc-300">
                   {isEn
-                    ? "Host a table and invite friends. (2–5 players)"
-                    : "방장이 되어 친구들을 초대합니다. (2~5명)"}
+                    ? "Host a table for 2–5 players."
+                    : "방장이 되어 새 테이블을 엽니다. (2~5명)"}
                 </p>
+
+                {/* 공개방 / 비공개방 선택 */}
+                <div className="mt-4">
+                  <p className="text-xs font-semibold text-zinc-300">
+                    {isEn ? "Room Visibility" : "방 공개 설정"}
+                  </p>
+                  <div className="mt-2 grid grid-cols-2 gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setIsPublicRoom(true)}
+                      className={`rounded-xl py-2 text-xs font-extrabold transition ${
+                        isPublicRoom
+                          ? "bg-red-600 text-white shadow"
+                          : "border border-white/15 bg-black/45 text-zinc-300 hover:bg-white/10"
+                      }`}
+                    >
+                      {isEn ? "Public Room" : "공개방"}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setIsPublicRoom(false)}
+                      className={`rounded-xl py-2 text-xs font-extrabold transition ${
+                        !isPublicRoom
+                          ? "bg-zinc-100 text-zinc-950 shadow"
+                          : "border border-white/15 bg-black/45 text-zinc-300 hover:bg-white/10"
+                      }`}
+                    >
+                      {isEn ? "Private Room" : "비공개방"}
+                    </button>
+                  </div>
+                  <p className="mt-1.5 text-[11px] text-zinc-400">
+                    {isPublicRoom
+                      ? isEn
+                        ? "Shown in the Public Rooms list so anyone can join."
+                        : "아래 공개방 리스트에 표시되어 누구나 입장할 수 있습니다."
+                      : isEn
+                        ? "Invite-only via room code or invite link."
+                        : "방 코드나 초대 링크를 공유받은 사람만 입장할 수 있습니다."}
+                  </p>
+                </div>
+
+                {/* 공개방 제목 (선택 입력) */}
+                {isPublicRoom && (
+                  <div className="mt-3.5">
+                    <label
+                      htmlFor="room-title-input"
+                      className="block text-xs font-semibold text-zinc-300"
+                    >
+                      {isEn ? "Room Title (Optional)" : "방 제목 (선택)"}
+                    </label>
+                    <input
+                      id="room-title-input"
+                      type="text"
+                      maxLength={30}
+                      placeholder={
+                        isEn
+                          ? nickname.trim()
+                            ? `Default: ${nickname.trim()}'s Room`
+                            : "Leave blank for default title"
+                          : nickname.trim()
+                            ? `비워두면 '${nickname.trim()}님의 방'`
+                            : "비워두면 '닉네임님의 방'"
+                      }
+                      value={roomTitle}
+                      onChange={(e) => setRoomTitle(e.target.value)}
+                      className="mt-1.5 w-full rounded-xl border border-white/15 bg-black/60 px-3 py-2 text-xs text-white placeholder:text-zinc-500 outline-none focus:border-red-500"
+                    />
+                  </div>
+                )}
 
                 <div className="mt-4">
                   <label
@@ -276,13 +407,17 @@ export default function HomePage() {
                 disabled={busy}
                 className="mt-5 w-full rounded-xl bg-red-600 py-3 text-sm font-extrabold text-white shadow-[0_6px_20px_rgba(220,38,38,0.35)] transition hover:bg-red-500 disabled:opacity-50"
               >
-                {busy
+                {busy && !joiningCode
                   ? isEn
                     ? "Creating..."
                     : "처리 중..."
-                  : isEn
-                    ? "Create & Enter Room"
-                    : "방 만들고 입장하기"}
+                  : isPublicRoom
+                    ? isEn
+                      ? "Create Public Room"
+                      : "공개방 만들고 입장하기"
+                    : isEn
+                      ? "Create Private Room"
+                      : "비공개방 만들고 입장하기"}
               </button>
             </form>
 
@@ -297,8 +432,8 @@ export default function HomePage() {
                 </h2>
                 <p className="mt-1 text-xs text-zinc-300">
                   {isEn
-                    ? "Enter the 6-character room code shared by your host."
-                    : "공유받은 6자리 방 코드를 입력하세요."}
+                    ? "Enter the 6-character code for a private or friend's room."
+                    : "비공개방이나 친구에게 공유받은 6자리 코드를 입력하세요."}
                 </p>
 
                 <div className="mt-4">
@@ -327,13 +462,13 @@ export default function HomePage() {
                 disabled={busy}
                 className="mt-5 w-full rounded-xl bg-zinc-100 py-3 text-sm font-extrabold text-zinc-950 shadow transition hover:bg-white disabled:opacity-50"
               >
-                {busy
+                {busy && !joiningCode
                   ? isEn
                     ? "Joining..."
                     : "입장 중..."
                   : isEn
-                    ? "Join Room"
-                    : "방 입장하기"}
+                    ? "Join with Code"
+                    : "코드로 입장하기"}
               </button>
             </form>
           </div>
@@ -343,10 +478,12 @@ export default function HomePage() {
               {isEn ? (
                 <>
                   <strong className="text-red-400">Local Test Tip:</strong>{" "}
-                  Firebase env vars (<code className="text-zinc-200">.env.local</code>
-                  ) are not configured yet, so local multi-tab mode is active.
-                  Open <strong className="text-zinc-200">2 or more tabs</strong>{" "}
-                  and join the same room code to test multiplayer right away.
+                  Firebase env vars (
+                  <code className="text-zinc-200">.env.local</code>) are not
+                  configured yet, so local multi-tab mode is active. Open{" "}
+                  <strong className="text-zinc-200">2 or more tabs</strong> and
+                  join the same room code or public room to test multiplayer
+                  right away.
                 </>
               ) : (
                 <>
@@ -355,15 +492,128 @@ export default function HomePage() {
                   <code className="text-zinc-200">.env.local</code>)가 설정되지
                   않아 로컬 멀티탭 모드로 동작 중입니다. 이 브라우저에서{" "}
                   <strong className="text-zinc-200">새 탭을 2개 이상</strong>{" "}
-                  열어 같은 방 코드로 입장하면 즉시 멀티플레이어를 테스트할 수
-                  있으며, <code className="text-zinc-200">.env.local</code>에
-                  Firebase 설정을 입력하면 자동으로 실시간 온라인 멀티플레이어로
-                  전환됩니다.
+                  열어 공개방이나 방 코드로 입장하면 즉시 멀티플레이어를 테스트할
+                  수 있습니다.
                 </>
               )}
             </p>
           )}
         </div>
+
+        {/* 실시간 공개방 리스트 섹션 */}
+        <section className="mx-auto mt-6 w-full max-w-3xl rounded-3xl border border-red-500/20 bg-zinc-950/75 p-5 shadow-2xl sm:p-6">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-3.5">
+            <div className="flex items-center gap-2">
+              <span className="h-2.5 w-2.5 animate-pulse rounded-full bg-red-500" />
+              <h2 className="text-base font-extrabold text-white sm:text-lg">
+                {isEn
+                  ? `Open Public Rooms (${publicRooms.length})`
+                  : `열려 있는 공개방 (${publicRooms.length})`}
+              </h2>
+            </div>
+            <p className="text-[11px] text-zinc-400">
+              {isEn
+                ? "Enter your nickname above and click Join."
+                : "위에서 닉네임을 입력한 뒤 원하는 방에 바로 입장하세요."}
+            </p>
+          </div>
+
+          {publicRooms.length === 0 ? (
+            <div className="mt-4 rounded-2xl border border-dashed border-white/10 bg-black/40 px-4 py-7 text-center">
+              <p className="text-sm font-semibold text-zinc-300">
+                {isEn
+                  ? "No public rooms waiting right now."
+                  : "현재 대기 중인 공개방이 없습니다."}
+              </p>
+              <p className="mt-1 text-xs text-zinc-500">
+                {isEn
+                  ? "Create a new Public Room above and wait for challengers!"
+                  : "위에서 새 공개방을 만들어 다른 플레이어를 기다려 보세요!"}
+              </p>
+            </div>
+          ) : (
+            <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
+              {publicRooms.map((item) => {
+                const isFull = item.playerCount >= item.maxPlayers;
+                const displayTitle =
+                  item.title.trim() ||
+                  (isEn
+                    ? `${item.hostName}'s Room`
+                    : `${item.hostName}님의 방`);
+                const isJoiningThis = joiningCode === item.code;
+
+                return (
+                  <div
+                    key={item.code}
+                    className={`flex flex-col justify-between gap-3 rounded-2xl border p-4 transition ${
+                      isFull
+                        ? "border-white/10 bg-black/45 opacity-70"
+                        : "border-red-500/25 bg-gradient-to-br from-red-950/25 via-black/65 to-black hover:border-red-500/50"
+                    }`}
+                  >
+                    <div>
+                      <div className="flex items-start justify-between gap-2">
+                        <h3 className="truncate text-sm font-extrabold text-white">
+                          {displayTitle}
+                        </h3>
+                        <span className="shrink-0 rounded-md bg-white/10 px-1.5 py-0.5 font-mono text-[10px] font-bold text-zinc-300">
+                          {item.code}
+                        </span>
+                      </div>
+
+                      <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-zinc-400">
+                        <span>
+                          {isEn ? "Host: " : "방장: "}
+                          <strong className="text-zinc-200">
+                            {item.hostName}
+                          </strong>
+                        </span>
+                        <span>
+                          {isEn ? "Chips: " : "시작 칩: "}
+                          <strong className="font-mono text-amber-300">
+                            {item.startingChips}
+                          </strong>
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center justify-between gap-2 border-t border-white/10 pt-2.5">
+                      <span
+                        className={`rounded-full px-2.5 py-0.5 font-mono text-xs font-bold ${
+                          isFull
+                            ? "bg-zinc-800 text-zinc-400"
+                            : "bg-red-600/20 text-red-200"
+                        }`}
+                      >
+                        {item.playerCount} / {item.maxPlayers}
+                        {isEn ? " players" : "명"}
+                      </span>
+
+                      <button
+                        type="button"
+                        disabled={isFull || busy}
+                        onClick={() => void handleJoinPublicRoom(item.code)}
+                        className="rounded-xl bg-red-600 px-3.5 py-1.5 text-xs font-extrabold text-white shadow transition hover:bg-red-500 disabled:cursor-not-allowed disabled:bg-zinc-800 disabled:text-zinc-400"
+                      >
+                        {isFull
+                          ? isEn
+                            ? "Full"
+                            : "정원 마감"
+                          : isJoiningThis
+                            ? isEn
+                              ? "Joining..."
+                              : "입장 중..."
+                            : isEn
+                              ? "Join"
+                              : "입장하기"}
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </section>
 
         {/* 메인 화면 인라인 게임 도움말 섹션 */}
         <section

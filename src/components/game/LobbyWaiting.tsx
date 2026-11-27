@@ -14,6 +14,7 @@ interface LobbyWaitingProps {
   busy: boolean;
   onStartGame: () => void;
   onUpdateStartingChips: (chips: number) => void;
+  onUpdateVisibility: (isPublic: boolean, title?: string) => void;
   onSendReaction: (key: ReactionKey) => void;
   onLeaveRoom: () => void;
   onOpenRules: () => void;
@@ -28,6 +29,7 @@ export function LobbyWaiting({
   busy,
   onStartGame,
   onUpdateStartingChips,
+  onUpdateVisibility,
   onSendReaction,
   onLeaveRoom,
   onOpenRules,
@@ -37,11 +39,17 @@ export function LobbyWaiting({
   const [customChips, setCustomChips] = useState(
     String(room.config.startingChips)
   );
+  const [draftTitle, setDraftTitle] = useState<string | null>(null);
+  const titleInput = draftTitle ?? room.title;
 
   const isHost = room.hostId === myPlayerId;
   const players = Object.values(room.players).sort(
     (a, b) => a.joinedAt - b.joinedAt
   );
+  const hostName = room.players[room.hostId]?.name ?? players[0]?.name ?? "";
+  const displayTitle =
+    room.title.trim() ||
+    (isEn ? `${hostName}'s Room` : `${hostName}님의 방`);
   const canStart =
     isHost &&
     players.length >= room.config.minPlayers &&
@@ -66,6 +74,12 @@ export function LobbyWaiting({
     const safe = Math.max(5, Math.min(500, Math.floor(value)));
     setCustomChips(String(safe));
     onUpdateStartingChips(safe);
+  };
+
+  const handleApplyTitle = () => {
+    const trimmed = titleInput.trim().slice(0, 30);
+    setDraftTitle(null);
+    onUpdateVisibility(room.isPublic, trimmed);
   };
 
   return (
@@ -116,16 +130,42 @@ export function LobbyWaiting({
       <div className="rounded-3xl border border-red-500/30 bg-gradient-to-br from-red-950/50 via-zinc-950 to-black p-6 shadow-2xl">
         <div className="flex flex-col items-start justify-between gap-4 sm:flex-row sm:items-center">
           <div>
-            <p className="text-xs font-semibold uppercase tracking-widest text-red-400">
-              ROOM CODE
-            </p>
+            <div className="flex flex-wrap items-center gap-2">
+              <p className="text-xs font-semibold uppercase tracking-widest text-red-400">
+                ROOM CODE
+              </p>
+              <span
+                className={`rounded-full px-2.5 py-0.5 text-[10px] font-extrabold ${
+                  room.isPublic
+                    ? "border border-red-500/45 bg-red-600/20 text-red-200"
+                    : "border border-white/15 bg-white/10 text-zinc-200"
+                }`}
+              >
+                {room.isPublic
+                  ? isEn
+                    ? "PUBLIC ROOM"
+                    : "공개방"
+                  : isEn
+                    ? "PRIVATE ROOM"
+                    : "비공개방"}
+              </span>
+            </div>
+            {room.isPublic && (
+              <p className="mt-1 text-sm font-bold text-zinc-100">
+                {displayTitle}
+              </p>
+            )}
             <p className="mt-1 font-mono text-4xl font-black tracking-[0.22em] text-white">
               {room.code}
             </p>
             <p className="mt-2 text-xs text-zinc-300">
-              {isEn
-                ? `Share the room code or invite link with friends to play together. (2–${room.config.maxPlayers} players)`
-                : `친구에게 방 코드나 초대 링크를 공유하면 바로 함께 플레이할 수 있습니다. (2~${room.config.maxPlayers}명)`}
+              {room.isPublic
+                ? isEn
+                  ? `Listed on the main Public Rooms list, or invite friends directly. (2–${room.config.maxPlayers} players)`
+                  : `메인 공개방 리스트에 노출 중입니다. 코드나 초대 링크로도 초대할 수 있습니다. (2~${room.config.maxPlayers}명)`
+                : isEn
+                  ? `Private room — share the room code or invite link with friends to play together. (2–${room.config.maxPlayers} players)`
+                  : `비공개방입니다. 친구에게 방 코드나 초대 링크를 공유해 초대하세요. (2~${room.config.maxPlayers}명)`}
             </p>
           </div>
           <div className="flex flex-wrap gap-2">
@@ -268,6 +308,81 @@ export function LobbyWaiting({
               {isEn ? "Game Settings" : "게임 설정"}
             </h2>
             <div className="mt-4 space-y-4 text-sm">
+              {/* 공개방 / 비공개방 전환 */}
+              <div>
+                <div className="flex items-center justify-between">
+                  <p className="text-xs font-semibold text-zinc-300">
+                    {isEn ? "Room Visibility" : "방 공개 설정"}
+                  </p>
+                  <span className="text-xs font-bold text-red-300">
+                    {room.isPublic
+                      ? isEn
+                        ? "Public"
+                        : "공개방"
+                      : isEn
+                        ? "Private"
+                        : "비공개방"}
+                  </span>
+                </div>
+                {isHost && (
+                  <div className="mt-2 space-y-2">
+                    <div className="grid grid-cols-2 gap-1.5">
+                      <button
+                        type="button"
+                        disabled={busy || room.isPublic}
+                        onClick={() =>
+                          onUpdateVisibility(true, titleInput.trim())
+                        }
+                        className={`rounded-xl py-1.5 text-xs font-bold transition ${
+                          room.isPublic
+                            ? "bg-red-600 text-white"
+                            : "border border-white/15 bg-white/5 text-zinc-200 hover:bg-white/10"
+                        } disabled:cursor-default`}
+                      >
+                        {isEn ? "Public" : "공개방"}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busy || !room.isPublic}
+                        onClick={() => onUpdateVisibility(false)}
+                        className={`rounded-xl py-1.5 text-xs font-bold transition ${
+                          !room.isPublic
+                            ? "bg-zinc-100 text-zinc-950"
+                            : "border border-white/15 bg-white/5 text-zinc-200 hover:bg-white/10"
+                        } disabled:cursor-default`}
+                      >
+                        {isEn ? "Private" : "비공개방"}
+                      </button>
+                    </div>
+
+                    {room.isPublic && (
+                      <div className="flex gap-2">
+                        <input
+                          type="text"
+                          maxLength={30}
+                          value={titleInput}
+                          onChange={(e) => setDraftTitle(e.target.value)}
+                          placeholder={
+                            isEn
+                              ? `${hostName}'s Room`
+                              : `${hostName}님의 방`
+                          }
+                          className="w-full rounded-xl border border-white/15 bg-black/60 px-3 py-1.5 text-xs text-white placeholder:text-zinc-500 outline-none focus:border-red-500"
+                        />
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={handleApplyTitle}
+                          className="shrink-0 rounded-xl border border-white/15 bg-white/10 px-3 py-1.5 text-xs font-semibold text-white hover:bg-white/15"
+                        >
+                          {isEn ? "Save" : "저장"}
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+
               <div>
                 <p className="text-xs font-semibold text-zinc-300">
                   {isEn ? "Starting Chips per Player" : "플레이어당 시작 칩"}

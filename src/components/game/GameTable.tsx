@@ -11,6 +11,7 @@ import {
   PlayerAvatar,
 } from "@/components/game/TableAvatars";
 import {
+  TURN_TIMEOUT_SECONDS,
   getAlivePlayerIds,
   getCardSum,
   getMaxPhaseBet,
@@ -30,6 +31,7 @@ interface GameTableProps {
   myPlayerId: string;
   busy: boolean;
   onAction: (action: GameAction) => void;
+  onSilentAction: (action: GameAction) => void;
   onAutoNextRound: (expectedRound: number) => void;
   onSendReaction: (key: ReactionKey) => void;
   onLeaveRoom: () => void;
@@ -165,6 +167,66 @@ function getDesktopHoverSnapshot(): boolean {
   return window.matchMedia(DESKTOP_HOVER_QUERY).matches;
 }
 
+function TurnTimerBadge({
+  turnStartedAt,
+  isEn,
+  compact = false,
+}: {
+  turnStartedAt: number;
+  isEn: boolean;
+  compact?: boolean;
+}) {
+  const [secondsLeft, setSecondsLeft] = useState(() => {
+    const elapsedMs = Math.max(0, Date.now() - turnStartedAt);
+    return Math.max(
+      0,
+      Math.min(
+        TURN_TIMEOUT_SECONDS,
+        Math.ceil((TURN_TIMEOUT_SECONDS * 1000 - elapsedMs) / 1000)
+      )
+    );
+  });
+
+  useEffect(() => {
+    const intervalId = window.setInterval(() => {
+      const elapsedMs = Math.max(0, Date.now() - turnStartedAt);
+      const next = Math.max(
+        0,
+        Math.min(
+          TURN_TIMEOUT_SECONDS,
+          Math.ceil((TURN_TIMEOUT_SECONDS * 1000 - elapsedMs) / 1000)
+        )
+      );
+      setSecondsLeft(next);
+    }, 500);
+
+    return () => {
+      window.clearInterval(intervalId);
+    };
+  }, [turnStartedAt]);
+
+  const isUrgent = secondsLeft <= 10;
+
+  return (
+    <span
+      className={`inline-flex shrink-0 items-center gap-1 rounded-full border font-mono font-extrabold tabular-nums transition ${
+        compact ? "px-2 py-0.5 text-[10px]" : "px-2.5 py-0.5 text-xs"
+      } ${
+        isUrgent
+          ? "animate-pulse border-red-400 bg-red-600/35 text-red-100 shadow-[0_0_12px_rgba(239,68,68,0.45)]"
+          : "border-white/15 bg-black/65 text-zinc-200"
+      }`}
+    >
+      <span
+        className={`h-1.5 w-1.5 rounded-full ${
+          isUrgent ? "bg-red-300" : "bg-amber-400"
+        }`}
+      />
+      {isEn ? `${secondsLeft}s` : `${secondsLeft}초`}
+    </span>
+  );
+}
+
 function RoundAutoAdvanceBadge({
   isFinalRound,
   isEn,
@@ -213,6 +275,7 @@ export function GameTable({
   myPlayerId,
   busy,
   onAction,
+  onSilentAction,
   onAutoNextRound,
   onSendReaction,
   onLeaveRoom,
@@ -230,16 +293,34 @@ export function GameTable({
 
   const isHost = room.hostId === myPlayerId;
   const autoNextRef = useRef(onAutoNextRound);
+  const silentActionRef = useRef(onSilentAction);
+  const offlineSinceRef = useRef<Record<string, number>>({});
 
   useEffect(() => {
     autoNextRef.current = onAutoNextRound;
   }, [onAutoNextRound]);
 
+  useEffect(() => {
+    silentActionRef.current = onSilentAction;
+  }, [onSilentAction]);
+
+  // 현재 접속 중인 플레이어 중 자동 처리를 우선 실행할 리더 판별
+  const isOnlineLeader = useMemo(() => {
+    const hostPlayer = room.players[room.hostId];
+    if (hostPlayer?.connected) {
+      return isHost;
+    }
+    const firstConnected = room.seatOrder.find(
+      (id) => room.players[id]?.connected
+    );
+    return firstConnected === myPlayerId;
+  }, [isHost, myPlayerId, room.hostId, room.players, room.seatOrder]);
+
   // 라운드 종료 후 3초 뒤 자동으로 다음 라운드(또는 최종 우승 화면)로 전환
   useEffect(() => {
     if (room.phase !== "ROUND_RESULT") return;
-    // 방장은 정확히 3초 후 실행, 방장 이탈 대비 다른 클라이언트는 4.5초 후 폴백 실행
-    const delayMs = isHost ? 3000 : 4500;
+    // 리더는 정확히 3초 후 실행, 이탈 대비 다른 클라이언트는 4.5초 후 폴백 실행
+    const delayMs = isOnlineLeader ? 3000 : 4500;
     const targetRound = room.round;
     const timerId = window.setTimeout(() => {
       autoNextRef.current(targetRound);
@@ -248,7 +329,145 @@ export function GameTable({
     return () => {
       window.clearTimeout(timerId);
     };
-  }, [room.phase, room.round, isHost]);
+  }, [room.phase, room.round, isOnlineLeader]);
+
+  // 인게임 중 오프라인 플레이어가 현재 진행을 막고 있으면 10초 유예 후 자동 진행
+  const blockingOfflinePlayerId = useMemo(() => {
+    if (room.phase === "REVEAL_SELECT") {
+      const target = room.seatOrder.find((id) => {
+        const p = room.players[id];
+        return (
+          p &&
+          !p.eliminated &&
+          !p.connected &&
+          p.selectedRevealIndex === null &&
+          id !== myPlayerId
+        );
+      });
+      return target ?? null;
+    }
+    if (
+      room.phase === "BETTING_1" ||
+      room.phase === "BETTING_2" ||
+      room.phase === "HIT_STAY"
+    ) {
+      if (
+        room.turnPlayerId &&
+        room.turnPlayerId !== myPlayerId &&
+        room.players[room.turnPlayerId] &&
+        !room.players[room.turnPlayerId].connected &&
+        !room.players[room.turnPlayerId].eliminated
+      ) {
+        return room.turnPlayerId;
+      }
+    }
+    return null;
+  }, [myPlayerId, room.phase, room.players, room.seatOrder, room.turnPlayerId]);
+
+  useEffect(() => {
+    if (!blockingOfflinePlayerId) return;
+    const delayMs = isOnlineLeader ? 10000 : 11500;
+    const targetId = blockingOfflinePlayerId;
+    const timerId = window.setTimeout(() => {
+      silentActionRef.current({
+        type: "AUTO_ACT_DISCONNECTED",
+        targetPlayerId: targetId,
+      });
+    }, delayMs);
+
+    return () => {
+      window.clearTimeout(timerId);
+    };
+  }, [blockingOfflinePlayerId, room.phase, room.round, isOnlineLeader]);
+
+  // 인게임 중 30초 이상 미복귀 플레이어 자동 기권 탈락 처리
+  const offlineActiveSignature = useMemo(() => {
+    if (room.phase === "LOBBY" || room.phase === "GAME_OVER") return "";
+    return room.seatOrder
+      .filter((id) => {
+        const p = room.players[id];
+        return p && !p.eliminated && !p.connected && id !== myPlayerId;
+      })
+      .join(",");
+  }, [myPlayerId, room.phase, room.players, room.seatOrder]);
+
+  useEffect(() => {
+    const activeIds = offlineActiveSignature
+      ? offlineActiveSignature.split(",")
+      : [];
+    const activeSet = new Set(activeIds);
+    const now = Date.now();
+
+    // 재접속하거나 탈락한 플레이어 타임스탬프 정리
+    for (const id of Object.keys(offlineSinceRef.current)) {
+      if (!activeSet.has(id)) {
+        delete offlineSinceRef.current[id];
+      }
+    }
+
+    if (activeIds.length === 0) return;
+
+    let earliestId = activeIds[0];
+    let earliestSince = Infinity;
+    for (const id of activeIds) {
+      if (!offlineSinceRef.current[id]) {
+        offlineSinceRef.current[id] = now;
+      }
+      if (offlineSinceRef.current[id] < earliestSince) {
+        earliestSince = offlineSinceRef.current[id];
+        earliestId = id;
+      }
+    }
+
+    const elapsed = now - earliestSince;
+    const baseRemaining = Math.max(0, 30000 - elapsed);
+    const delayMs = baseRemaining + (isOnlineLeader ? 0 : 2000);
+
+    const timerId = window.setTimeout(() => {
+      silentActionRef.current({
+        type: "FORFEIT_DISCONNECTED",
+        targetPlayerId: earliestId,
+      });
+    }, delayMs);
+
+    return () => {
+      window.clearTimeout(timerId);
+    };
+  }, [offlineActiveSignature, isOnlineLeader]);
+
+  const isTimedTurnPhase =
+    room.phase === "REVEAL_SELECT" ||
+    room.phase === "BETTING_1" ||
+    room.phase === "HIT_STAY" ||
+    room.phase === "BETTING_2";
+
+  // 턴당 60초 제한 시간 만료 시 자동 처리
+  useEffect(() => {
+    if (!isTimedTurnPhase || room.turnStartedAt === null) return;
+    const expectedTurnStartedAt = room.turnStartedAt;
+    const elapsedMs = Math.max(0, Date.now() - expectedTurnStartedAt);
+    const remainingMs = Math.max(0, TURN_TIMEOUT_SECONDS * 1000 - elapsedMs);
+    const isPrimaryTrigger =
+      room.turnPlayerId === myPlayerId || isOnlineLeader;
+    const delayMs = remainingMs + (isPrimaryTrigger ? 0 : 1500);
+
+    const timerId = window.setTimeout(() => {
+      silentActionRef.current({
+        type: "TURN_TIMEOUT",
+        expectedTurnStartedAt,
+      });
+    }, delayMs);
+
+    return () => {
+      window.clearTimeout(timerId);
+    };
+  }, [
+    isTimedTurnPhase,
+    room.turnStartedAt,
+    room.turnPlayerId,
+    myPlayerId,
+    isOnlineLeader,
+  ]);
 
   const me = room.players[myPlayerId] ?? null;
   const firstPlayerId = room.seatOrder[room.firstPlayerSeatIndex] ?? null;
@@ -345,6 +564,12 @@ export function GameTable({
   const turnPlayerName = room.turnPlayerId
     ? room.players[room.turnPlayerId]?.name
     : null;
+  const isTurnPlayerOffline = Boolean(
+    room.turnPlayerId &&
+      room.players[room.turnPlayerId] &&
+      !room.players[room.turnPlayerId].connected &&
+      !room.players[room.turnPlayerId].eliminated
+  );
 
   const isShowdown =
     room.phase === "ROUND_RESULT" || room.phase === "GAME_OVER";
@@ -472,6 +697,11 @@ export function GameTable({
               <span className="truncate text-xs font-extrabold text-white sm:text-sm">
                 {player.name}
               </span>
+              {!player.eliminated && !player.connected && (
+                <span className="shrink-0 rounded-full border border-amber-400/40 bg-amber-500/20 px-1.5 py-0.5 text-[9px] font-bold text-amber-200">
+                  {isEn ? "Offline" : "연결 끊김"}
+                </span>
+              )}
               {statusBadge && (
                 <span
                   className={`shrink-0 rounded-full px-1.5 py-0.5 text-[9px] font-bold ${statusBadge.cls}`}
@@ -1003,22 +1233,40 @@ export function GameTable({
                 </span>
               </div>
               <div className="text-left">
-                <p className="text-xs font-extrabold text-white">
-                  {getPhaseLabel(room.phase, isFoldWin, isEn)}
-                </p>
+                <div className="flex items-center gap-2">
+                  <p className="text-xs font-extrabold text-white">
+                    {getPhaseLabel(room.phase, isFoldWin, isEn)}
+                  </p>
+                  {isTimedTurnPhase && room.turnStartedAt !== null && (
+                    <TurnTimerBadge
+                      key={`desk-turn-${room.turnStartedAt}`}
+                      turnStartedAt={room.turnStartedAt}
+                      isEn={isEn}
+                      compact
+                    />
+                  )}
+                </div>
                 <p className="text-[11px] text-zinc-300">
                   {room.phase === "REVEAL_SELECT"
-                    ? isEn
-                      ? "All players selecting 1 card"
-                      : "모든 플레이어 1장 선택 중"
+                    ? blockingOfflinePlayerId
+                      ? isEn
+                        ? "Offline player — auto-picking in 10s"
+                        : "연결 끊김 감지 · 10초 후 자동 선택"
+                      : isEn
+                        ? "All players selecting 1 card"
+                        : "모든 플레이어 1장 선택 중"
                     : turnPlayerName
                       ? isMyTurn
                         ? isEn
                           ? "It's your turn!"
                           : "지금 내 차례입니다!"
-                        : isEn
-                          ? `${turnPlayerName}'s turn`
-                          : `${turnPlayerName}님의 차례`
+                        : isTurnPlayerOffline
+                          ? isEn
+                            ? `${turnPlayerName} offline (auto-act in 10s)`
+                            : `${turnPlayerName}님 연결 끊김 (10초 후 자동 진행)`
+                          : isEn
+                            ? `${turnPlayerName}'s turn`
+                            : `${turnPlayerName}님의 차례`
                       : isEn
                         ? `${room.deck.length} extra cards left`
                         : `남은 추가 카드 ${room.deck.length}장`}
@@ -1132,19 +1380,33 @@ export function GameTable({
           {room.phase === "ROUND_RESULT" && renderRoundResultPanel(false)}
 
           <div className="space-y-2 rounded-2xl border border-red-500/20 bg-gradient-to-b from-red-950/35 via-zinc-950 to-black p-3">
-            <div className="flex items-center justify-between text-xs">
-              <span className="font-bold text-white">
-                {getPhaseLabel(room.phase, isFoldWin, isEn)}
-              </span>
+            <div className="flex items-center justify-between gap-2 text-xs">
+              <div className="flex items-center gap-2">
+                <span className="font-bold text-white">
+                  {getPhaseLabel(room.phase, isFoldWin, isEn)}
+                </span>
+                {isTimedTurnPhase && room.turnStartedAt !== null && (
+                  <TurnTimerBadge
+                    key={`mob-turn-${room.turnStartedAt}`}
+                    turnStartedAt={room.turnStartedAt}
+                    isEn={isEn}
+                    compact
+                  />
+                )}
+              </div>
               <span className="text-zinc-300">
                 {turnPlayerName
                   ? isMyTurn
                     ? isEn
                       ? "Your Turn!"
                       : "내 차례!"
-                    : isEn
-                      ? `${turnPlayerName}'s turn`
-                      : `${turnPlayerName}님 차례`
+                    : isTurnPlayerOffline
+                      ? isEn
+                        ? `${turnPlayerName} offline (10s)`
+                        : `${turnPlayerName}님 끊김 (10초)`
+                      : isEn
+                        ? `${turnPlayerName}'s turn`
+                        : `${turnPlayerName}님 차례`
                   : ""}
               </span>
             </div>
@@ -1382,19 +1644,29 @@ export function GameTable({
                   <div className="flex flex-col gap-2 rounded-xl border border-white/10 bg-black/55 p-3">
                     {me.selectedRevealIndex === null ? (
                       <>
-                        <p className="text-xs text-zinc-200">
-                          {isEn ? (
-                            <>
-                              Click <strong>1 card</strong> to reveal, then
-                              confirm.
-                            </>
-                          ) : (
-                            <>
-                              공개할 카드 <strong>1장</strong>을 클릭한 뒤
-                              확정하세요.
-                            </>
+                        <div className="flex items-center justify-between gap-2">
+                          <p className="text-xs text-zinc-200">
+                            {isEn ? (
+                              <>
+                                Click <strong>1 card</strong> to reveal, then
+                                confirm.
+                              </>
+                            ) : (
+                              <>
+                                공개할 카드 <strong>1장</strong>을 클릭한 뒤
+                                확정하세요.
+                              </>
+                            )}
+                          </p>
+                          {room.turnStartedAt !== null && (
+                            <TurnTimerBadge
+                              key={`act-rev-${room.turnStartedAt}`}
+                              turnStartedAt={room.turnStartedAt}
+                              isEn={isEn}
+                              compact
+                            />
                           )}
-                        </p>
+                        </div>
                         <button
                           type="button"
                           disabled={pendingRevealIdx === null || busy}
@@ -1429,7 +1701,7 @@ export function GameTable({
                   <div className="rounded-xl border border-white/10 bg-black/55 p-3">
                     {isMyTurn ? (
                       <div className="space-y-2">
-                        <div className="flex items-center justify-between text-[11px] text-zinc-300">
+                        <div className="flex items-center justify-between gap-1 text-[11px] text-zinc-300">
                           <span>
                             {isEn ? "My Bet " : "내 베팅 "}
                             <strong className="text-white">
@@ -1440,12 +1712,22 @@ export function GameTable({
                               {room.currentBet}
                             </strong>
                           </span>
-                          <span>
-                            {isEn ? "Max " : "최대 "}
-                            <strong className="text-red-400">
-                              {isEn ? `${maxPhaseBet}` : `${maxPhaseBet}칩`}
-                            </strong>
-                          </span>
+                          <div className="flex items-center gap-1.5">
+                            <span>
+                              {isEn ? "Max " : "최대 "}
+                              <strong className="text-red-400">
+                                {isEn ? `${maxPhaseBet}` : `${maxPhaseBet}칩`}
+                              </strong>
+                            </span>
+                            {room.turnStartedAt !== null && (
+                              <TurnTimerBadge
+                                key={`act-bet-${room.turnStartedAt}`}
+                                turnStartedAt={room.turnStartedAt}
+                                isEn={isEn}
+                                compact
+                              />
+                            )}
+                          </div>
                         </div>
 
                         {canRaise && (
@@ -1557,28 +1839,38 @@ export function GameTable({
                   <div className="rounded-xl border border-white/10 bg-black/55 p-3">
                     {isMyTurn ? (
                       <div className="space-y-2">
-                        <p className="text-center text-xs text-zinc-300">
-                          {isEn ? "Extra card (" : "추가 공개 카드 선택 ("}
-                          {isPeekingMySecret
-                            ? isEn
-                              ? "Sum "
-                              : "전체 합 "
-                            : isEn
-                              ? "Open "
-                              : "공개 합 "}
-                          <strong className="text-white">
+                        <div className="flex items-center justify-between gap-2">
+                          <p className="text-xs text-zinc-300">
+                            {isEn ? "Extra card (" : "추가 공개 카드 선택 ("}
                             {isPeekingMySecret
-                              ? mySum
-                              : myPublicCards.length > 0
-                                ? myPublicSum
-                                : "-"}
-                          </strong>{" "}
-                          / {isEn ? "Limit " : "한계 "}
-                          <strong className="text-red-400">
-                            {room.limitNumber}
-                          </strong>
-                          )
-                        </p>
+                              ? isEn
+                                ? "Sum "
+                                : "전체 합 "
+                              : isEn
+                                ? "Open "
+                                : "공개 합 "}
+                            <strong className="text-white">
+                              {isPeekingMySecret
+                                ? mySum
+                                : myPublicCards.length > 0
+                                  ? myPublicSum
+                                  : "-"}
+                            </strong>{" "}
+                            / {isEn ? "Limit " : "한계 "}
+                            <strong className="text-red-400">
+                              {room.limitNumber}
+                            </strong>
+                            )
+                          </p>
+                          {room.turnStartedAt !== null && (
+                            <TurnTimerBadge
+                              key={`act-hs-${room.turnStartedAt}`}
+                              turnStartedAt={room.turnStartedAt}
+                              isEn={isEn}
+                              compact
+                            />
+                          )}
+                        </div>
                         <div className="grid grid-cols-2 gap-2">
                           <button
                             type="button"

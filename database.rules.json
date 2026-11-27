@@ -5,6 +5,12 @@
         ".read": true,
         ".write": true
       }
+    },
+    "publicRooms": {
+      ".read": true,
+      "$roomCode": {
+        ".write": true
+      }
     }
   }
 }

@@ -16,13 +16,16 @@ import {
 } from "@/lib/player-session";
 import {
   attachPresence,
+  attachPublicLobbyPresence,
   dispatchGameAction,
   getConnectionMode,
   joinRoom,
   leaveRoom,
   normalizeRoomCode,
+  pruneDisconnectedLobbyPlayers,
   sendPlayerReaction,
   subscribeRoom,
+  updateRoomVisibility,
   updateStartingChips,
 } from "@/lib/room-service";
 import type { CardValue, GameAction, ReactionKey, RoomState } from "@/types/game";
@@ -85,6 +88,36 @@ function RoomContent() {
     if (!code || !myPlayerId || !isJoined) return;
     return attachPresence(code, myPlayerId);
   }, [code, myPlayerId, isJoined]);
+
+  const isPublicLobby = Boolean(
+    isJoined && room?.phase === "LOBBY" && room?.isPublic
+  );
+
+  useEffect(() => {
+    if (!code || !myPlayerId || !isPublicLobby) return;
+    return attachPublicLobbyPresence(code, myPlayerId);
+  }, [code, myPlayerId, isPublicLobby]);
+
+  const offlineLobbySignature = useMemo(() => {
+    if (!room || room.phase !== "LOBBY" || !isJoined) return "";
+    return Object.values(room.players)
+      .filter((p) => !p.connected && p.id !== myPlayerId)
+      .map((p) => p.id)
+      .sort()
+      .join(",");
+  }, [room, isJoined, myPlayerId]);
+
+  useEffect(() => {
+    if (!code || !offlineLobbySignature) return;
+    // 새로고침(F5) 재접속 여유를 5초 준 뒤 여전히 오프라인인 대기실 참가자를 자동 퇴장 처리
+    const timerId = window.setTimeout(() => {
+      void pruneDisconnectedLobbyPlayers(code);
+    }, 5000);
+
+    return () => {
+      window.clearTimeout(timerId);
+    };
+  }, [code, offlineLobbySignature]);
 
   const visibleCardCounts = useMemo(() => {
     if (!room || room.phase === "LOBBY") return undefined;
@@ -177,15 +210,43 @@ function RoomContent() {
     }
   };
 
-  const handleAutoNextRound = (expectedRound: number) => {
+  const handleUpdateVisibility = async (isPublic: boolean, title?: string) => {
+    if (!code || !myPlayerId) return;
+    setError(null);
+    try {
+      setBusy(true);
+      await updateRoomVisibility({
+        code,
+        actorId: myPlayerId,
+        isPublic,
+        title,
+      });
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : isEn
+            ? "Could not update room visibility."
+            : "방 공개 설정을 변경하지 못했습니다."
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleSilentAction = (action: GameAction) => {
     if (!code || !myPlayerId) return;
     void dispatchGameAction({
       code,
       actorId: myPlayerId,
-      action: { type: "NEXT_ROUND", expectedRound },
+      action,
     }).catch(() => {
-      // 동시 자동 전환으로 이미 다음 라운드가 시작된 경우 무시
+      // 동시 자동 처리로 이미 상태가 전환된 경우 무시
     });
+  };
+
+  const handleAutoNextRound = (expectedRound: number) => {
+    handleSilentAction({ type: "NEXT_ROUND", expectedRound });
   };
 
   const handleSendReaction = (key: ReactionKey) => {
@@ -405,6 +466,9 @@ function RoomContent() {
           busy={busy}
           onStartGame={() => void handleAction({ type: "START_GAME" })}
           onUpdateStartingChips={(chips) => void handleUpdateChips(chips)}
+          onUpdateVisibility={(isPublic, title) =>
+            void handleUpdateVisibility(isPublic, title)
+          }
           onSendReaction={handleSendReaction}
           onLeaveRoom={() => void handleLeaveRoom()}
           onOpenRules={() => setRulesOpen(true)}
@@ -415,6 +479,7 @@ function RoomContent() {
           myPlayerId={myPlayerId}
           busy={busy}
           onAction={(action) => void handleAction(action)}
+          onSilentAction={handleSilentAction}
           onAutoNextRound={handleAutoNextRound}
           onSendReaction={handleSendReaction}
           onLeaveRoom={() => void handleLeaveRoom()}

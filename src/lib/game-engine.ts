@@ -33,6 +33,7 @@ export const DEFAULT_GAME_CONFIG: GameConfig = {
   limitMax: 12,
 };
 
+export const TURN_TIMEOUT_SECONDS = 60;
 const MAX_LOGS = 60;
 
 export function createDeck(): Card[] {
@@ -112,6 +113,8 @@ export function normalizeRoomState(raw: RoomState): RoomState {
 
   return {
     ...raw,
+    isPublic: Boolean(raw.isPublic),
+    title: typeof raw.title === "string" ? raw.title : "",
     config: {
       ...DEFAULT_GAME_CONFIG,
       ...(raw.config ?? {}),
@@ -119,6 +122,8 @@ export function normalizeRoomState(raw: RoomState): RoomState {
     limitNumber: typeof raw.limitNumber === "number" ? raw.limitNumber : null,
     seatOrder: Array.isArray(raw.seatOrder) ? raw.seatOrder : [],
     turnPlayerId: raw.turnPlayerId ?? null,
+    turnStartedAt:
+      typeof raw.turnStartedAt === "number" ? raw.turnStartedAt : null,
     deck: Array.isArray(raw.deck) ? raw.deck : [],
     players: normalizedPlayers,
     reactions: raw.reactions ?? {},
@@ -133,6 +138,8 @@ export function createInitialRoom(params: {
   hostId: string;
   hostName: string;
   startingChips?: number;
+  isPublic?: boolean;
+  title?: string;
   now?: number;
 }): RoomState {
   const now = params.now ?? Date.now();
@@ -140,6 +147,8 @@ export function createInitialRoom(params: {
     5,
     Math.min(500, Math.floor(params.startingChips ?? DEFAULT_GAME_CONFIG.startingChips))
   );
+  const isPublic = params.isPublic ?? true;
+  const title = (params.title ?? "").trim().slice(0, 30);
 
   const hostPlayer: PlayerState = createPlayerState(
     params.hostId,
@@ -151,6 +160,8 @@ export function createInitialRoom(params: {
   return {
     code: params.code,
     hostId: params.hostId,
+    isPublic,
+    title,
     createdAt: now,
     updatedAt: now,
     config: {
@@ -166,6 +177,7 @@ export function createInitialRoom(params: {
     seatOrder: [],
     firstPlayerSeatIndex: 0,
     turnPlayerId: null,
+    turnStartedAt: null,
     deck: [],
     players: {
       [params.hostId]: hostPlayer,
@@ -343,6 +355,7 @@ function setupRound(
   room.currentBet = 0;
   room.firstPlayerSeatIndex = firstPlayerSeatIndex;
   room.turnPlayerId = null;
+  room.turnStartedAt = now;
   room.roundSummary = null;
   room.phase = "REVEAL_SELECT";
 
@@ -436,6 +449,7 @@ function enterBettingPhase(
     room.firstPlayerSeatIndex,
     (p) => !p.eliminated && !p.folded
   );
+  room.turnStartedAt = now;
   appendLog(
     room,
     targetPhase === "BETTING_1"
@@ -463,6 +477,7 @@ function enterHitStayPhase(room: RoomState, now: number): void {
     room.firstPlayerSeatIndex,
     (p) => !p.eliminated && !p.folded
   );
+  room.turnStartedAt = now;
   appendLog(room, "추가 카드 단계(Hit / Stay)를 시작합니다.", now);
 }
 
@@ -540,6 +555,7 @@ function finalizePayoutAndRoundResult(
   };
   room.phase = "ROUND_RESULT";
   room.turnPlayerId = null;
+  room.turnStartedAt = null;
 
   const winnerNames = sortedWinners
     .map((id) => room.players[id]?.name ?? "플레이어")
@@ -802,6 +818,7 @@ export function applyGameAction(
           actorId,
           (p) => !p.eliminated && !p.folded
         );
+        room.turnStartedAt = now;
       }
 
       room.updatedAt = now;
@@ -853,6 +870,7 @@ export function applyGameAction(
           actorId,
           (p) => !p.eliminated && !p.folded && !p.stayed
         );
+        room.turnStartedAt = now;
       }
 
       room.updatedAt = now;
@@ -916,6 +934,251 @@ export function applyGameAction(
       return room;
     }
 
+    case "AUTO_ACT_DISCONNECTED": {
+      if (
+        room.phase !== "REVEAL_SELECT" &&
+        room.phase !== "BETTING_1" &&
+        room.phase !== "HIT_STAY" &&
+        room.phase !== "BETTING_2"
+      ) {
+        return room;
+      }
+      if (!room.players[actorId]) {
+        throw new Error("방에 참여 중인 플레이어만 진행할 수 있습니다.");
+      }
+
+      const target = room.players[action.targetPlayerId];
+      if (!target || target.eliminated || target.connected) {
+        return room;
+      }
+
+      if (room.phase === "REVEAL_SELECT") {
+        if (target.selectedRevealIndex !== null) return room;
+        appendLog(
+          room,
+          `${target.name}님이 연결이 끊겨 1장 공개 카드를 자동 선택했습니다.`,
+          now
+        );
+        return applyGameAction(
+          room,
+          target.id,
+          { type: "SELECT_REVEAL_CARD", cardIndex: 0 },
+          options
+        );
+      }
+
+      if (room.turnPlayerId !== target.id || target.folded) {
+        return room;
+      }
+
+      if (room.phase === "BETTING_1" || room.phase === "BETTING_2") {
+        appendLog(
+          room,
+          `${target.name}님이 연결이 끊겨 자동 포기 처리되었습니다.`,
+          now
+        );
+        return applyGameAction(room, target.id, { type: "BET_FOLD" }, options);
+      }
+
+      if (target.stayed) return room;
+      appendLog(
+        room,
+        `${target.name}님이 연결이 끊겨 자동 Stay 처리되었습니다.`,
+        now
+      );
+      return applyGameAction(room, target.id, { type: "STAY" }, options);
+    }
+
+    case "FORFEIT_DISCONNECTED": {
+      if (room.phase === "LOBBY" || room.phase === "GAME_OVER") {
+        return room;
+      }
+      if (!room.players[actorId]) {
+        throw new Error("방에 참여 중인 플레이어만 진행할 수 있습니다.");
+      }
+
+      const target = room.players[action.targetPlayerId];
+      if (!target || target.eliminated || target.connected) {
+        return room;
+      }
+
+      target.eliminated = true;
+      target.folded = true;
+      target.stayed = true;
+      target.actedInPhase = true;
+      target.chips = 0;
+
+      appendLog(
+        room,
+        `${target.name}님이 30초 이상 미복귀하여 기권 탈락했습니다.`,
+        now
+      );
+
+      // 방장이 기권 탈락한 경우 접속 중인 다른 참가자에게 방장 자동 위임
+      if (room.hostId === target.id) {
+        const nextHost =
+          Object.values(room.players)
+            .filter((p) => p.id !== target.id && p.connected && !p.eliminated)
+            .sort((a, b) => a.joinedAt - b.joinedAt)[0] ??
+          Object.values(room.players)
+            .filter((p) => p.id !== target.id && p.connected)
+            .sort((a, b) => a.joinedAt - b.joinedAt)[0] ??
+          Object.values(room.players)
+            .filter((p) => p.id !== target.id)
+            .sort((a, b) => a.joinedAt - b.joinedAt)[0];
+
+        if (nextHost) {
+          room.hostId = nextHost.id;
+        }
+      }
+
+      const aliveIds = getAlivePlayerIds(room);
+      const activeIds = getActivePlayerIds(room);
+
+      if (room.phase === "REVEAL_SELECT") {
+        if (aliveIds.length <= 1) {
+          finalizePayoutAndRoundResult(room, aliveIds, "FOLD_WIN", now);
+        } else if (
+          aliveIds.every((id) => room.players[id].selectedRevealIndex !== null)
+        ) {
+          for (const id of aliveIds) {
+            const p = room.players[id];
+            const chosen = p.initialHand[p.selectedRevealIndex!];
+            p.revealedCardId = chosen?.id ?? null;
+          }
+          appendLog(
+            room,
+            "모든 플레이어의 1장 공개 카드가 일괄 공개되었습니다.",
+            now
+          );
+          enterBettingPhase(room, "BETTING_1", now);
+        }
+      } else if (room.phase === "BETTING_1" || room.phase === "BETTING_2") {
+        if (activeIds.length <= 1) {
+          finalizePayoutAndRoundResult(room, activeIds, "FOLD_WIN", now);
+        } else {
+          const isBettingComplete = activeIds.every((id) => {
+            const p = room.players[id];
+            return p.actedInPhase && p.phaseBet === room.currentBet;
+          });
+          if (isBettingComplete) {
+            if (room.phase === "BETTING_1") {
+              enterHitStayPhase(room, now);
+            } else {
+              resolveShowdown(room, now);
+            }
+          } else if (room.turnPlayerId === target.id) {
+            room.turnPlayerId = findNextMatchingAfter(
+              room,
+              target.id,
+              (p) => !p.eliminated && !p.folded
+            );
+            room.turnStartedAt = now;
+          }
+        }
+      } else if (room.phase === "HIT_STAY") {
+        if (activeIds.length <= 1) {
+          finalizePayoutAndRoundResult(room, activeIds, "FOLD_WIN", now);
+        } else {
+          const remainingHitters = activeIds.filter(
+            (id) => !room.players[id].stayed
+          );
+          if (room.deck.length === 0 || remainingHitters.length === 0) {
+            enterBettingPhase(room, "BETTING_2", now);
+          } else if (room.turnPlayerId === target.id) {
+            room.turnPlayerId = findNextMatchingAfter(
+              room,
+              target.id,
+              (p) => !p.eliminated && !p.folded && !p.stayed
+            );
+            room.turnStartedAt = now;
+          }
+        }
+      }
+
+      room.updatedAt = now;
+      return room;
+    }
+
+    case "TURN_TIMEOUT": {
+      if (
+        room.phase !== "REVEAL_SELECT" &&
+        room.phase !== "BETTING_1" &&
+        room.phase !== "HIT_STAY" &&
+        room.phase !== "BETTING_2"
+      ) {
+        return room;
+      }
+      if (!room.players[actorId]) {
+        throw new Error("방에 참여 중인 플레이어만 진행할 수 있습니다.");
+      }
+      if (room.turnStartedAt !== action.expectedTurnStartedAt) {
+        return room;
+      }
+
+      if (room.phase === "REVEAL_SELECT") {
+        const aliveIds = getAlivePlayerIds(room);
+        const pendingIds = aliveIds.filter(
+          (id) => room.players[id].selectedRevealIndex === null
+        );
+        if (pendingIds.length === 0) return room;
+
+        for (const id of pendingIds) {
+          const p = room.players[id];
+          p.selectedRevealIndex = 0;
+          appendLog(
+            room,
+            `시간 초과로 ${p.name}님의 1장 공개 카드가 자동 선택되었습니다.`,
+            now
+          );
+        }
+        for (const id of aliveIds) {
+          const p = room.players[id];
+          const chosen = p.initialHand[p.selectedRevealIndex!];
+          p.revealedCardId = chosen?.id ?? null;
+        }
+        appendLog(
+          room,
+          "모든 플레이어의 1장 공개 카드가 일괄 공개되었습니다.",
+          now
+        );
+        enterBettingPhase(room, "BETTING_1", now);
+        room.updatedAt = now;
+        return room;
+      }
+
+      const targetId = room.turnPlayerId;
+      if (!targetId) return room;
+      const target = room.players[targetId];
+      if (!target || target.eliminated || target.folded) return room;
+
+      if (room.phase === "BETTING_1" || room.phase === "BETTING_2") {
+        const toCall = Math.max(0, room.currentBet - target.phaseBet);
+        if (toCall === 0) {
+          appendLog(
+            room,
+            `시간 초과로 ${target.name}님이 자동 체크(0칩) 처리되었습니다.`,
+            now
+          );
+          return applyGameAction(room, targetId, { type: "BET_CALL" }, options);
+        }
+        appendLog(
+          room,
+          `시간 초과로 ${target.name}님이 자동 포기 처리되었습니다.`,
+          now
+        );
+        return applyGameAction(room, targetId, { type: "BET_FOLD" }, options);
+      }
+
+      if (target.stayed) return room;
+      appendLog(
+        room,
+        `시간 초과로 ${target.name}님이 자동 Stay 처리되었습니다.`,
+        now
+      );
+      return applyGameAction(room, targetId, { type: "STAY" }, options);
+    }
+
     case "NEXT_ROUND": {
       if (room.phase !== "ROUND_RESULT") {
         throw new Error("라운드 결과 확인 단계에서만 다음으로 진행할 수 있습니다.");
@@ -935,6 +1198,7 @@ export function applyGameAction(
         room.phase = "GAME_OVER";
         room.championId = aliveIds[0] ?? null;
         room.turnPlayerId = null;
+        room.turnStartedAt = null;
         const champName = room.championId
           ? room.players[room.championId]?.name
           : "없음";
@@ -970,6 +1234,7 @@ export function applyGameAction(
       room.seatOrder = [];
       room.firstPlayerSeatIndex = 0;
       room.turnPlayerId = null;
+      room.turnStartedAt = null;
       room.deck = [];
       room.roundSummary = null;
       room.championId = null;

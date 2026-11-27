@@ -94,9 +94,26 @@ export interface GameLogEntry {
   timestamp: number;
 }
 
+export interface PublicRoomSummary {
+  code: string;
+  title: string;
+  hostName: string;
+  playerCount: number;
+  maxPlayers: number;
+  startingChips: number;
+  createdAt: number;
+  updatedAt: number;
+  /** 현재 대기실에 실시간 연결된 플레이어 맵 (Firebase onDisconnect로 자동 정리) */
+  online?: Record<string, boolean>;
+}
+
 export interface RoomState {
   code: string;
   hostId: string;
+  /** 공개방 여부 (true이면 메인 화면 공개방 목록에 표시) */
+  isPublic: boolean;
+  /** 공개방 제목 (빈 문자열이면 방장 닉네임 기준 기본 제목 표시) */
+  title: string;
   createdAt: number;
   updatedAt: number;
   config: GameConfig;
@@ -112,6 +129,8 @@ export interface RoomState {
   firstPlayerSeatIndex: number;
   /** 현재 턴인 플레이어 ID (동시 선택/로비/결과 단계에서는 null) */
   turnPlayerId: string | null;
+  /** 현재 결정 턴 시작 시각 (ms, 60초 턴 제한 타이머 기준) */
+  turnStartedAt: number | null;
   /** 남은 덱 */
   deck: Card[];
   /** 플레이어 맵 (playerId -> PlayerState) */
@@ -135,5 +154,8 @@ export type GameAction =
   | { type: "HIT" }
   | { type: "STAY" }
   | { type: "REVEAL_FOLD_WIN_HAND"; expectedRound?: number }
+  | { type: "AUTO_ACT_DISCONNECTED"; targetPlayerId: string }
+  | { type: "FORFEIT_DISCONNECTED"; targetPlayerId: string }
+  | { type: "TURN_TIMEOUT"; expectedTurnStartedAt: number }
   | { type: "NEXT_ROUND"; expectedRound?: number }
   | { type: "RESET_TO_LOBBY" };
