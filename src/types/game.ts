@@ -21,6 +21,8 @@ export interface GameConfig {
   anteIncreaseInterval: number;
   limitMin: number;
   limitMax: number;
+  /** 라운드 결과창 전환 시간(초): 0 = 방장 수동 진행, 3~15 = 해당 초 후 자동 진행 */
+  resultAdvanceSeconds: number;
 }
 
 export interface PlayerState {

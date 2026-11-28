@@ -126,7 +126,9 @@ body {
   }
 }
 
-.animate-countdown-3s {
+.animate-countdown-bar {
   transform-origin: right center;
-  animation: countdownShrink 3s linear forwards;
+  animation-name: countdownShrink;
+  animation-timing-function: linear;
+  animation-fill-mode: forwards;
 }

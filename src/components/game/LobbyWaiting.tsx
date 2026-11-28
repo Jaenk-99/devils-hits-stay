@@ -3,6 +3,10 @@
 import { useState } from "react";
 import { LanguageToggle } from "@/components/LanguageToggle";
 import { ReactionBar, ReactionBubble } from "@/components/game/ReactionUI";
+import {
+  RESULT_ADVANCE_MAX_SECONDS,
+  RESULT_ADVANCE_MIN_SECONDS,
+} from "@/lib/game-engine";
 import { useLocale } from "@/lib/i18n";
 import type { ConnectionMode } from "@/lib/room-service";
 import type { ReactionKey, RoomState } from "@/types/game";
@@ -14,6 +18,7 @@ interface LobbyWaitingProps {
   busy: boolean;
   onStartGame: () => void;
   onUpdateStartingChips: (chips: number) => void;
+  onUpdateResultAdvanceSeconds: (seconds: number) => void;
   onUpdateVisibility: (isPublic: boolean, title?: string) => void;
   onSendReaction: (key: ReactionKey) => void;
   onLeaveRoom: () => void;
@@ -21,6 +26,7 @@ interface LobbyWaitingProps {
 }
 
 const CHIP_PRESETS = [20, 30, 50, 100];
+const RESULT_ADVANCE_PRESETS = [3, 5, 10, 15];
 
 export function LobbyWaiting({
   room,
@@ -29,6 +35,7 @@ export function LobbyWaiting({
   busy,
   onStartGame,
   onUpdateStartingChips,
+  onUpdateResultAdvanceSeconds,
   onUpdateVisibility,
   onSendReaction,
   onLeaveRoom,
@@ -40,7 +47,12 @@ export function LobbyWaiting({
     String(room.config.startingChips)
   );
   const [draftTitle, setDraftTitle] = useState<string | null>(null);
+  const [draftResultSec, setDraftResultSec] = useState<number | null>(null);
   const titleInput = draftTitle ?? room.title;
+  const currentResultSec = room.config.resultAdvanceSeconds;
+  const isManualAdvance = currentResultSec === 0;
+  const sliderResultSec =
+    draftResultSec ?? (currentResultSec > 0 ? currentResultSec : 5);
 
   const isHost = room.hostId === myPlayerId;
   const players = Object.values(room.players).sort(
@@ -80,6 +92,19 @@ export function LobbyWaiting({
     const trimmed = titleInput.trim().slice(0, 30);
     setDraftTitle(null);
     onUpdateVisibility(room.isPublic, trimmed);
+  };
+
+  const handleApplyResultSec = (seconds: number) => {
+    setDraftResultSec(null);
+    if (seconds <= 0) {
+      onUpdateResultAdvanceSeconds(0);
+      return;
+    }
+    const safe = Math.max(
+      RESULT_ADVANCE_MIN_SECONDS,
+      Math.min(RESULT_ADVANCE_MAX_SECONDS, Math.floor(seconds))
+    );
+    onUpdateResultAdvanceSeconds(safe);
   };
 
   return (
@@ -433,20 +458,123 @@ export function LobbyWaiting({
                 )}
               </div>
 
+              {/* 결과창 다음 라운드 전환 설정 */}
+              <div>
+                <div className="flex items-center justify-between">
+                  <p className="text-xs font-semibold text-zinc-300">
+                    {isEn ? "Result Screen Advance" : "결과창 전환 방식"}
+                  </p>
+                  <span className="text-xs font-bold text-amber-300">
+                    {isManualAdvance
+                      ? isEn
+                        ? "Host Manual"
+                        : "방장 수동 진행"
+                      : isEn
+                        ? `Auto (${currentResultSec}s)`
+                        : `${currentResultSec}초 후 자동`}
+                  </span>
+                </div>
+                {isHost && (
+                  <div className="mt-2 space-y-2">
+                    <div className="grid grid-cols-2 gap-1.5">
+                      <button
+                        type="button"
+                        disabled={busy || !isManualAdvance}
+                        onClick={() => handleApplyResultSec(sliderResultSec)}
+                        className={`rounded-xl py-1.5 text-xs font-bold transition ${
+                          !isManualAdvance
+                            ? "bg-red-600 text-white"
+                            : "border border-white/15 bg-white/5 text-zinc-200 hover:bg-white/10"
+                        } disabled:cursor-default`}
+                      >
+                        {isEn ? "Auto (3–15s)" : "자동 (3~15초)"}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busy || isManualAdvance}
+                        onClick={() => handleApplyResultSec(0)}
+                        className={`rounded-xl py-1.5 text-xs font-bold transition ${
+                          isManualAdvance
+                            ? "bg-zinc-100 text-zinc-950"
+                            : "border border-white/15 bg-white/5 text-zinc-200 hover:bg-white/10"
+                        } disabled:cursor-default`}
+                      >
+                        {isEn ? "Host Manual" : "방장 수동"}
+                      </button>
+                    </div>
+
+                    {!isManualAdvance && (
+                      <>
+                        <div className="flex flex-wrap gap-1.5">
+                          {RESULT_ADVANCE_PRESETS.map((preset) => (
+                            <button
+                              key={preset}
+                              type="button"
+                              disabled={busy}
+                              onClick={() => handleApplyResultSec(preset)}
+                              className={`rounded-lg px-2.5 py-1 text-xs font-semibold transition ${
+                                currentResultSec === preset
+                                  ? "bg-red-600 text-white"
+                                  : "border border-white/15 bg-white/5 text-zinc-200 hover:bg-white/10"
+                              }`}
+                            >
+                              {isEn ? `${preset}s` : `${preset}초`}
+                            </button>
+                          ))}
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <input
+                            type="range"
+                            min={RESULT_ADVANCE_MIN_SECONDS}
+                            max={RESULT_ADVANCE_MAX_SECONDS}
+                            value={sliderResultSec}
+                            onChange={(e) =>
+                              setDraftResultSec(Number(e.target.value))
+                            }
+                            className="min-w-0 flex-1 accent-red-500"
+                          />
+                          <span className="w-10 text-center font-mono text-xs font-bold text-white">
+                            {isEn ? `${sliderResultSec}s` : `${sliderResultSec}초`}
+                          </span>
+                          <button
+                            type="button"
+                            disabled={busy || sliderResultSec === currentResultSec}
+                            onClick={() => handleApplyResultSec(sliderResultSec)}
+                            className="shrink-0 rounded-xl border border-white/15 bg-white/10 px-3 py-1.5 text-xs font-semibold text-white hover:bg-white/15 disabled:opacity-40"
+                          >
+                            {isEn ? "Apply" : "적용"}
+                          </button>
+                        </div>
+                      </>
+                    )}
+                  </div>
+                )}
+              </div>
+
               <div className="space-y-1.5 rounded-2xl border border-white/10 bg-black/50 p-3.5 text-xs text-zinc-300">
                 {isEn ? (
                   <>
                     <p>• Ante: 1 chip (+1 every 10 rounds)</p>
                     <p>• Limit Number: 5–12 each round (d8 die)</p>
                     <p>• Deck: 35 cards (reshuffled every round)</p>
-                    <p>• Goal: Last surviving player wins</p>
+                    <p>
+                      • Next Round:{" "}
+                      {isManualAdvance
+                        ? "Host clicks button"
+                        : `Auto after ${currentResultSec}s`}
+                    </p>
                   </>
                 ) : (
                   <>
                     <p>• 기본 베팅: 1칩 (10라운드마다 +1 증가)</p>
                     <p>• 한계 숫자: 매 라운드 5~12 (8면 주사위)</p>
                     <p>• 카드 덱: 총 35장 (매 라운드 재셔플)</p>
-                    <p>• 승리 조건: 최후의 1인이 남을 때까지 진행</p>
+                    <p>
+                      • 결과창 전환:{" "}
+                      {isManualAdvance
+                        ? "방장이 버튼 클릭 시 진행"
+                        : `${currentResultSec}초 후 자동 진행`}
+                    </p>
                   </>
                 )}
               </div>

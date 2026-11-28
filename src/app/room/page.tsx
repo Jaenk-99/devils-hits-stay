@@ -25,6 +25,7 @@ import {
   pruneDisconnectedLobbyPlayers,
   sendPlayerReaction,
   subscribeRoom,
+  updateResultAdvanceSeconds,
   updateRoomVisibility,
   updateStartingChips,
 } from "@/lib/room-service";
@@ -204,6 +205,29 @@ function RoomContent() {
           : isEn
             ? "Could not update starting chips."
             : "시작 칩을 변경하지 못했습니다."
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleUpdateResultAdvanceSeconds = async (seconds: number) => {
+    if (!code || !myPlayerId) return;
+    setError(null);
+    try {
+      setBusy(true);
+      await updateResultAdvanceSeconds({
+        code,
+        actorId: myPlayerId,
+        resultAdvanceSeconds: seconds,
+      });
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : isEn
+            ? "Could not update result screen timing."
+            : "결과창 전환 설정을 변경하지 못했습니다."
       );
     } finally {
       setBusy(false);
@@ -466,6 +490,9 @@ function RoomContent() {
           busy={busy}
           onStartGame={() => void handleAction({ type: "START_GAME" })}
           onUpdateStartingChips={(chips) => void handleUpdateChips(chips)}
+          onUpdateResultAdvanceSeconds={(seconds) =>
+            void handleUpdateResultAdvanceSeconds(seconds)
+          }
           onUpdateVisibility={(isPublic, title) =>
             void handleUpdateVisibility(isPublic, title)
           }

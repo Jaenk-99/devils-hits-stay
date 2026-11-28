@@ -4,9 +4,18 @@ import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useRouter } from "next/navigation";
 import { ContactModal } from "@/components/ContactModal";
 import { LanguageToggle } from "@/components/LanguageToggle";
+import {
+  UpdateNoticeModal,
+  dismissLatestUpdateNotice,
+  useIsUpdateNoticeDismissed,
+} from "@/components/UpdateNoticeModal";
 import { DeckGuideModal } from "@/components/game/DeckGuideModal";
 import { GameRulesContent } from "@/components/game/GameRulesContent";
 import { trackAnalyticsEvent } from "@/lib/firebase";
+import {
+  RESULT_ADVANCE_MAX_SECONDS,
+  RESULT_ADVANCE_MIN_SECONDS,
+} from "@/lib/game-engine";
 import { localizeError, useLocale } from "@/lib/i18n";
 import {
   getOrCreatePlayerId,
@@ -38,6 +47,10 @@ export default function HomePage() {
   const nickname = draftNickname ?? savedName;
   const connectionMode = getConnectionMode();
   const [startingChips, setStartingChips] = useState(30);
+  const [resultAdvanceMode, setResultAdvanceMode] = useState<"auto" | "manual">(
+    "auto"
+  );
+  const [resultAdvanceSec, setResultAdvanceSec] = useState(5);
   const [isPublicRoom, setIsPublicRoom] = useState(true);
   const [roomTitle, setRoomTitle] = useState("");
   const [joinCode, setJoinCode] = useState("");
@@ -45,6 +58,11 @@ export default function HomePage() {
   const [joiningCode, setJoiningCode] = useState<string | null>(null);
   const [rulesOpen, setRulesOpen] = useState(false);
   const [contactOpen, setContactOpen] = useState(false);
+  const isUpdateDismissed = useIsUpdateNoticeDismissed();
+  const [updateNoticeOverride, setUpdateNoticeOverride] = useState<
+    boolean | null
+  >(null);
+  const updateNoticeOpen = updateNoticeOverride ?? !isUpdateDismissed;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -75,6 +93,8 @@ export default function HomePage() {
         hostId: playerId,
         hostName: trimmed,
         startingChips,
+        resultAdvanceSeconds:
+          resultAdvanceMode === "manual" ? 0 : resultAdvanceSec,
         isPublic: isPublicRoom,
         title: isPublicRoom ? roomTitle : "",
       });
@@ -197,6 +217,13 @@ export default function HomePage() {
               {isEn ? "Local Multi-Tab Test Mode" : "로컬 멀티탭 테스트 모드"}
             </span>
           )}
+          <button
+            type="button"
+            onClick={() => setUpdateNoticeOverride(true)}
+            className="rounded-xl border border-white/15 bg-black/55 px-3 py-1.5 text-xs font-bold text-zinc-200 hover:border-red-500/45 hover:bg-white/10"
+          >
+            {isEn ? "Updates" : "업데이트"}
+          </button>
           <button
             type="button"
             onClick={() => setRulesOpen(true)}
@@ -399,6 +426,74 @@ export default function HomePage() {
                       className="w-20 rounded-lg border border-white/15 bg-black/60 px-2.5 py-1 text-center font-mono text-xs font-bold text-white outline-none focus:border-red-500"
                     />
                   </div>
+                </div>
+
+                {/* 결과창 전환 시간 설정 */}
+                <div className="mt-4">
+                  <p className="text-xs font-semibold text-zinc-300">
+                    {isEn ? "Result Screen Advance" : "결과창 전환 방식"}
+                  </p>
+                  <div className="mt-2 grid grid-cols-2 gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setResultAdvanceMode("auto")}
+                      className={`rounded-xl py-1.5 text-xs font-bold transition ${
+                        resultAdvanceMode === "auto"
+                          ? "bg-red-600 text-white shadow"
+                          : "border border-white/15 bg-black/45 text-zinc-300 hover:bg-white/10"
+                      }`}
+                    >
+                      {isEn ? "Auto (3–15s)" : "자동 (3~15초)"}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setResultAdvanceMode("manual")}
+                      className={`rounded-xl py-1.5 text-xs font-bold transition ${
+                        resultAdvanceMode === "manual"
+                          ? "bg-zinc-100 text-zinc-950 shadow"
+                          : "border border-white/15 bg-black/45 text-zinc-300 hover:bg-white/10"
+                      }`}
+                    >
+                      {isEn ? "Host Manual" : "방장 수동"}
+                    </button>
+                  </div>
+                  {resultAdvanceMode === "auto" ? (
+                    <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                      {[3, 5, 10, 15].map((preset) => (
+                        <button
+                          key={preset}
+                          type="button"
+                          onClick={() => setResultAdvanceSec(preset)}
+                          className={`rounded-lg px-2 py-1 text-xs font-bold transition ${
+                            resultAdvanceSec === preset
+                              ? "bg-red-600 text-white"
+                              : "border border-white/15 bg-white/5 text-zinc-200 hover:bg-white/10"
+                          }`}
+                        >
+                          {isEn ? `${preset}s` : `${preset}초`}
+                        </button>
+                      ))}
+                      <input
+                        aria-label={
+                          isEn ? "Result advance seconds" : "결과창 대기 시간(초)"
+                        }
+                        type="number"
+                        min={RESULT_ADVANCE_MIN_SECONDS}
+                        max={RESULT_ADVANCE_MAX_SECONDS}
+                        value={resultAdvanceSec}
+                        onChange={(e) =>
+                          setResultAdvanceSec(Number(e.target.value))
+                        }
+                        className="w-16 rounded-lg border border-white/15 bg-black/60 px-2 py-1 text-center font-mono text-xs font-bold text-white outline-none focus:border-red-500"
+                      />
+                    </div>
+                  ) : (
+                    <p className="mt-1.5 text-[11px] text-zinc-400">
+                      {isEn
+                        ? "Host clicks 'Start Next Round' after reviewing results."
+                        : "결과를 충분히 확인한 뒤 방장이 직접 다음 라운드를 시작합니다."}
+                    </p>
+                  )}
                 </div>
               </div>
 
@@ -699,6 +794,14 @@ export default function HomePage() {
       </footer>
 
       <DeckGuideModal open={rulesOpen} onClose={() => setRulesOpen(false)} />
+      <UpdateNoticeModal
+        open={updateNoticeOpen}
+        onClose={() => setUpdateNoticeOverride(false)}
+        onDismissForever={() => {
+          dismissLatestUpdateNotice();
+          setUpdateNoticeOverride(false);
+        }}
+      />
       {CONTACT_EMAIL && (
         <ContactModal
           open={contactOpen}

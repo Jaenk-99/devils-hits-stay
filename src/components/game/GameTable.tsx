@@ -228,13 +228,15 @@ function TurnTimerBadge({
 }
 
 function RoundAutoAdvanceBadge({
+  totalSeconds,
   isFinalRound,
   isEn,
 }: {
+  totalSeconds: number;
   isFinalRound: boolean;
   isEn: boolean;
 }) {
-  const [secondsLeft, setSecondsLeft] = useState(3);
+  const [secondsLeft, setSecondsLeft] = useState(totalSeconds);
 
   useEffect(() => {
     const intervalId = window.setInterval(() => {
@@ -316,11 +318,14 @@ export function GameTable({
     return firstConnected === myPlayerId;
   }, [isHost, myPlayerId, room.hostId, room.players, room.seatOrder]);
 
-  // 라운드 종료 후 3초 뒤 자동으로 다음 라운드(또는 최종 우승 화면)로 전환
+  const resultAdvanceSeconds = room.config.resultAdvanceSeconds;
+
+  // 라운드 종료 후 설정된 시간(3~15초) 뒤 자동 전환 (0이면 방장 수동 진행)
   useEffect(() => {
-    if (room.phase !== "ROUND_RESULT") return;
-    // 리더는 정확히 3초 후 실행, 이탈 대비 다른 클라이언트는 4.5초 후 폴백 실행
-    const delayMs = isOnlineLeader ? 3000 : 4500;
+    if (room.phase !== "ROUND_RESULT" || resultAdvanceSeconds <= 0) return;
+    // 리더는 설정된 초 후 실행, 이탈 대비 다른 클라이언트는 1.5초 후 폴백 실행
+    const delayMs =
+      resultAdvanceSeconds * 1000 + (isOnlineLeader ? 0 : 1500);
     const targetRound = room.round;
     const timerId = window.setTimeout(() => {
       autoNextRef.current(targetRound);
@@ -329,7 +334,7 @@ export function GameTable({
     return () => {
       window.clearTimeout(timerId);
     };
-  }, [room.phase, room.round, isOnlineLeader]);
+  }, [room.phase, room.round, isOnlineLeader, resultAdvanceSeconds]);
 
   // 인게임 중 오프라인 플레이어가 현재 진행을 막고 있으면 10초 유예 후 자동 진행
   const blockingOfflinePlayerId = useMemo(() => {
@@ -814,20 +819,52 @@ export function GameTable({
             )}
           </div>
 
-          <RoundAutoAdvanceBadge
-            key={`auto-next-r${room.round}`}
-            isFinalRound={aliveIds.length <= 1}
-            isEn={isEn}
-          />
+          {resultAdvanceSeconds === 0 ? (
+            isHost ? (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() =>
+                  onAction({ type: "NEXT_ROUND", expectedRound: room.round })
+                }
+                className="rounded-xl bg-red-600 px-4 py-2 text-xs font-extrabold text-white shadow hover:bg-red-500 disabled:opacity-50"
+              >
+                {aliveIds.length <= 1
+                  ? isEn
+                    ? "View Final Result"
+                    : "최종 결과 보기"
+                  : isEn
+                    ? "Start Next Round"
+                    : "다음 라운드 시작"}
+              </button>
+            ) : (
+              <span className="inline-flex items-center gap-1.5 rounded-xl border border-white/15 bg-black/55 px-3 py-1.5 text-xs font-semibold text-zinc-300">
+                <span className="h-2 w-2 animate-pulse rounded-full bg-amber-400" />
+                {isEn
+                  ? "Waiting for host..."
+                  : "방장 진행 대기 중..."}
+              </span>
+            )
+          ) : (
+            <RoundAutoAdvanceBadge
+              key={`auto-next-r${room.round}-${resultAdvanceSeconds}`}
+              totalSeconds={resultAdvanceSeconds}
+              isFinalRound={aliveIds.length <= 1}
+              isEn={isEn}
+            />
+          )}
         </div>
 
-        {/* 3초 자동 진행 프로그레스 바 */}
-        <div className="mt-2.5 h-1 w-full overflow-hidden rounded-full bg-white/10">
-          <div
-            key={`bar-r${room.round}`}
-            className="animate-countdown-3s h-full w-full rounded-full bg-gradient-to-r from-red-600 to-red-400"
-          />
-        </div>
+        {/* 자동 진행 프로그레스 바 (수동 모드에서는 미표시) */}
+        {resultAdvanceSeconds > 0 && (
+          <div className="mt-2.5 h-1 w-full overflow-hidden rounded-full bg-white/10">
+            <div
+              key={`bar-r${room.round}-${resultAdvanceSeconds}`}
+              style={{ animationDuration: `${resultAdvanceSeconds}s` }}
+              className="animate-countdown-bar h-full w-full rounded-full bg-gradient-to-r from-red-600 to-red-400"
+            />
+          </div>
+        )}
 
         <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2">
           {room.roundSummary.results.map((res) => {

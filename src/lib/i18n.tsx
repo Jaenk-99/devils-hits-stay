@@ -104,6 +104,12 @@ const EXACT_ERROR_EN: Record<string, string> = {
     "Starting chips can only be changed in the lobby.",
   "방장만 시작 칩을 변경할 수 있습니다.":
     "Only the host can change starting chips.",
+  "대기실에서만 결과창 전환 설정을 변경할 수 있습니다.":
+    "Result screen timing can only be changed in the lobby.",
+  "방장만 결과창 전환 설정을 변경할 수 있습니다.":
+    "Only the host can change result screen timing.",
+  "방장만 다음 라운드를 시작할 수 있습니다.":
+    "Only the host can start the next round.",
   "대기실에서만 방 공개 설정을 변경할 수 있습니다.":
     "Room visibility can only be changed in the lobby.",
   "방장만 방 공개 설정을 변경할 수 있습니다.":

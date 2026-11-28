@@ -13,6 +13,7 @@ import {
   applyGameAction,
   createInitialRoom,
   createPlayerState,
+  normalizeResultAdvanceSeconds,
   normalizeRoomState,
 } from "@/lib/game-engine";
 import { createPlayerReaction } from "@/lib/reactions";
@@ -215,6 +216,7 @@ export async function createRoom(params: {
   hostId: string;
   hostName: string;
   startingChips?: number;
+  resultAdvanceSeconds?: number;
   isPublic?: boolean;
   title?: string;
 }): Promise<RoomState> {
@@ -238,6 +240,7 @@ export async function createRoom(params: {
         hostId: params.hostId,
         hostName,
         startingChips: params.startingChips,
+        resultAdvanceSeconds: params.resultAdvanceSeconds,
         isPublic: params.isPublic ?? true,
         title: params.title,
       });
@@ -252,6 +255,7 @@ export async function createRoom(params: {
       hostId: params.hostId,
       hostName,
       startingChips: params.startingChips,
+      resultAdvanceSeconds: params.resultAdvanceSeconds,
       isPublic: params.isPublic ?? true,
       title: params.title,
     });
@@ -453,6 +457,44 @@ export async function updateStartingChips(params: {
       "방을 찾을 수 없습니다."
     );
     await syncPublicRoomIndex(db, code, nextRoom).catch(() => {});
+    return;
+  }
+
+  const next = mutate(readLocalRoom(code));
+  writeLocalRoom(next, code);
+}
+
+export async function updateResultAdvanceSeconds(params: {
+  code: string;
+  actorId: string;
+  resultAdvanceSeconds: number;
+}): Promise<void> {
+  const code = normalizeRoomCode(params.code);
+  const normalized = normalizeResultAdvanceSeconds(params.resultAdvanceSeconds);
+
+  const mutate = (current: RoomState | null): RoomState => {
+    if (!current) throw new Error("방을 찾을 수 없습니다.");
+    const room = normalizeRoomState(structuredClone(current));
+    if (room.phase !== "LOBBY") {
+      throw new Error("대기실에서만 결과창 전환 설정을 변경할 수 있습니다.");
+    }
+    if (room.hostId !== params.actorId) {
+      throw new Error("방장만 결과창 전환 설정을 변경할 수 있습니다.");
+    }
+
+    room.config.resultAdvanceSeconds = normalized;
+    room.updatedAt = Date.now();
+    return room;
+  };
+
+  const db = getFirebaseDatabase();
+  if (db) {
+    await runRoomTransaction(
+      db,
+      code,
+      (current) => mutate(current),
+      "방을 찾을 수 없습니다."
+    );
     return;
   }
 

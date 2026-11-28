@@ -24,6 +24,9 @@ export const DECK_COMPOSITION: ReadonlyArray<{
   { value: -1, count: 7 },
 ];
 
+export const RESULT_ADVANCE_MIN_SECONDS = 3;
+export const RESULT_ADVANCE_MAX_SECONDS = 15;
+
 export const DEFAULT_GAME_CONFIG: GameConfig = {
   startingChips: 30,
   minPlayers: 2,
@@ -31,7 +34,20 @@ export const DEFAULT_GAME_CONFIG: GameConfig = {
   anteIncreaseInterval: 10,
   limitMin: 5,
   limitMax: 12,
+  resultAdvanceSeconds: 5,
 };
+
+export function normalizeResultAdvanceSeconds(value: unknown): number {
+  if (typeof value !== "number" || !Number.isFinite(value)) {
+    return DEFAULT_GAME_CONFIG.resultAdvanceSeconds;
+  }
+  const rounded = Math.floor(value);
+  if (rounded <= 0) return 0;
+  return Math.max(
+    RESULT_ADVANCE_MIN_SECONDS,
+    Math.min(RESULT_ADVANCE_MAX_SECONDS, rounded)
+  );
+}
 
 export const TURN_TIMEOUT_SECONDS = 60;
 const MAX_LOGS = 60;
@@ -118,6 +134,9 @@ export function normalizeRoomState(raw: RoomState): RoomState {
     config: {
       ...DEFAULT_GAME_CONFIG,
       ...(raw.config ?? {}),
+      resultAdvanceSeconds: normalizeResultAdvanceSeconds(
+        raw.config?.resultAdvanceSeconds
+      ),
     },
     limitNumber: typeof raw.limitNumber === "number" ? raw.limitNumber : null,
     seatOrder: Array.isArray(raw.seatOrder) ? raw.seatOrder : [],
@@ -138,6 +157,7 @@ export function createInitialRoom(params: {
   hostId: string;
   hostName: string;
   startingChips?: number;
+  resultAdvanceSeconds?: number;
   isPublic?: boolean;
   title?: string;
   now?: number;
@@ -146,6 +166,9 @@ export function createInitialRoom(params: {
   const startingChips = Math.max(
     5,
     Math.min(500, Math.floor(params.startingChips ?? DEFAULT_GAME_CONFIG.startingChips))
+  );
+  const resultAdvanceSeconds = normalizeResultAdvanceSeconds(
+    params.resultAdvanceSeconds
   );
   const isPublic = params.isPublic ?? true;
   const title = (params.title ?? "").trim().slice(0, 30);
@@ -167,6 +190,7 @@ export function createInitialRoom(params: {
     config: {
       ...DEFAULT_GAME_CONFIG,
       startingChips,
+      resultAdvanceSeconds,
     },
     phase: "LOBBY",
     round: 0,
@@ -1185,6 +1209,12 @@ export function applyGameAction(
       }
       if (!room.players[actorId]) {
         throw new Error("방에 참여 중인 플레이어만 진행할 수 있습니다.");
+      }
+      if (
+        room.config.resultAdvanceSeconds === 0 &&
+        room.hostId !== actorId
+      ) {
+        throw new Error("방장만 다음 라운드를 시작할 수 있습니다.");
       }
       if (
         typeof action.expectedRound === "number" &&
