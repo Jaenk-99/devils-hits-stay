@@ -58,7 +58,7 @@ export const metadata: Metadata = {
     type: "website",
     locale: "ko_KR",
     url: SITE_URL,
-    siteName: "Devil's Hits Stay (데블스플랜3 히트 스테이)",
+    siteName: "Devil's Hits Stay",
     title: SITE_TITLE,
     description: SITE_DESCRIPTION,
     images: [
@@ -102,7 +102,7 @@ const jsonLd = {
         "히트 스테이 게임",
         "데블스 플랜 3 Hit Stay",
       ],
-      url: SITE_URL,
+      url: `${SITE_URL}/`,
       inLanguage: "ko",
     },
     {

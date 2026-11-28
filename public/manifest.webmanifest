@@ -1,6 +1,6 @@
 {
-  "name": "Devil's Hits Stay — 데블스플랜3 히트 스테이 카드 게임",
-  "short_name": "Hits Stay",
+  "name": "Devil's Hits Stay",
+  "short_name": "Devil's Hits Stay",
   "description": "데블스플랜3 히트 스테이(Hit, Stay) 비공식 팬메이드 실시간 멀티플레이어 카드 게임",
   "start_url": "/",
   "display": "standalone",
